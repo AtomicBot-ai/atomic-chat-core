@@ -300,3 +300,4 @@ add a new one that says which record it supersedes.
 - [2026-12-01 — Import local LoRA weights into Core storage](2026-12-01-import-local-lora-weights.md)
 - [2026-12-01 — Compare sd.cpp memory refusals on one Mac](2026-12-01-compare-sdcpp-memory-on-one-mac.md)
 - [Resolve a minor-less family id when an engine update targets only a variant](2026-11-20-engine-update-resolves-family-backend-ids.md)
+- [Code Strata process-journal root failures as IO errors](2026-11-20-code-strata-journal-root-failures.md)
