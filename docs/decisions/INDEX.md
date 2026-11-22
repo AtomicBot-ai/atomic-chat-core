@@ -302,3 +302,4 @@ add a new one that says which record it supersedes.
 - [Resolve a minor-less family id when an engine update targets only a variant](2026-11-20-engine-update-resolves-family-backend-ids.md)
 - [Code Strata process-journal root failures as IO errors](2026-11-20-code-strata-journal-root-failures.md)
 - [Preserve the filesystem cause on settings write IO_ERRORs](2026-11-21-preserve-filesystem-cause-on-settings-write-errors.md)
+- [Refuse a duplicate direct backend install](2026-11-22-refuse-a-duplicate-direct-backend-install.md)
