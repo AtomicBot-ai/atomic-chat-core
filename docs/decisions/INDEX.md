@@ -304,3 +304,4 @@ add a new one that says which record it supersedes.
 - [Preserve the filesystem cause on settings write IO_ERRORs](2026-11-21-preserve-filesystem-cause-on-settings-write-errors.md)
 - [Refuse a duplicate direct backend install](2026-11-22-refuse-a-duplicate-direct-backend-install.md)
 - **2026-11-22** — [Preserve the launch-check failure on refused backend installs](2026-11-22-preserve-launch-check-cause-on-backend-install-errors.md) — a refused install's wrapper keeps the check's error as its `cause`, so `backend install` is no longer reported as `unknown`.
+- [Spawn refusals are reported as core errors](2026-11-25-spawn-refusals-are-reported-as-core-errors.md)
