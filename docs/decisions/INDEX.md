@@ -306,3 +306,4 @@ add a new one that says which record it supersedes.
 - **2026-11-22** — [Preserve the launch-check failure on refused backend installs](2026-11-22-preserve-launch-check-cause-on-backend-install-errors.md) — a refused install's wrapper keeps the check's error as its `cause`, so `backend install` is no longer reported as `unknown`.
 - [Spawn refusals are reported as core errors](2026-11-25-spawn-refusals-are-reported-as-core-errors.md)
 - [Refuse an unknown backend provider at the control route](2026-11-26-unknown-backend-provider-is-refused.md)
+- [Refuse a missing drafter model file as MODEL_FILE_NOT_FOUND](2026-11-27-drafter-requests-refuse-a-missing-model-file.md)
