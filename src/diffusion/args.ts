@@ -253,7 +253,7 @@ export const VIDEO_VAE_TILING_PIXEL_FRAMES = VAE_TILING_AREA * 8
 /**
  * A distilled family's fixed schedule as sd.cpp takes it, or undefined when the request asks for
  * another step count and sd.cpp builds its own. The catalog lists one sigma per step; sd.cpp runs
- * `custom_sigmas.length - 1` steps (`GenerationRequest` in its `src/pipeline/request.cpp`), so the
+ * `custom_sigmas.length - 1` steps (one interval between each pair of sigmas), so the
  * closing 0 is appended here. Without it the last step never runs and the output keeps the noise of
  * the last listed sigma.
  */

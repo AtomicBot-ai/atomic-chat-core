@@ -107,7 +107,7 @@ describe('ProgressTracker', () => {
 
   it('does not mistake a tiled VAE pass for sampling', () => {
     // Nine tiles, nine sampled steps: the worst case, a 2x Upscale of a 1024² image at strength 0.4.
-    let t = new ProgressTracker(9, 1)
+    const t = new ProgressTracker(9, 1)
     t.setPhase('encoding')
     t.onLine('[VERBOSE] tiling.cpp:203  - processing 9 tiles')
     for (let tile = 1; tile <= 9; tile++) t.onLine(`|==>   | ${tile}/9 - 1.30s/it`)
@@ -126,22 +126,19 @@ describe('ProgressTracker', () => {
     t.onLine('|==>   | 1/9 - 1.41it/s')
     expect(t.snapshot().phase).toBe('decoding')
     expect(t.snapshot().step).toBe(9)
-
-    // A lost last redraw does not swallow the sampling that follows.
-    t = new ProgressTracker(9, 1)
-    t.onLine('processing 9 tiles')
-    t.onLine('|==>   | 8/9 - 1.30s/it')
-    t.onLine('[INFO   ] stable-diffusion.cpp:5705 - generating image: 1/1 - seed 1')
-    t.onLine('|==>   | 1/9 - 12.0s/it')
-    expect(t.snapshot().step).toBe(1)
   })
 
-  it('counts the sampling of a clip after a tile pass whose last redraw was lost', () => {
+  it.each([
+    '[INFO   ] image.cpp:5705 - generating image: 1/1 - seed 7',
+    '[INFO   ] stable-diffusion.cpp:5705 - generating video: 1/1 - seed 7',
+    '[INFO   ] sampling.cpp:60 - sampling started: method=euler, steps=4',
+  ])('counts sampling after an unfinished tile pass and the banner %s', (banner) => {
     const t = new ProgressTracker(4, 1)
     t.setPhase('encoding')
     t.onLine('[VERBOSE] tiling.cpp:203  - processing 4 tiles')
     t.onLine('|==>   | 3/4 - 0.10s/it')
-    t.onLine('[INFO   ] stable-diffusion.cpp:5705 - generating video: 1/1 - seed 7')
+    expect(t.snapshot()).toMatchObject({ phase: 'encoding', step: 0 })
+    t.onLine(banner)
     t.onLine('|=>    | 1/4 - 9.0s/it')
     expect([t.snapshot().phase, t.snapshot().step]).toEqual(['sampling', 1])
     for (let step = 2; step <= 4; step++) t.onLine(`|==>   | ${step}/4 - 9.0s/it`)
