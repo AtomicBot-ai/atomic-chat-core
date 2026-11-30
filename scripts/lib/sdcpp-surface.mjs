@@ -106,10 +106,13 @@ export function sdcppBuildOf(tag) {
  * treats as older than every bound (`speedFlags` in src/diffusion/args.ts).
  */
 export function sdFlagsForBuild(contract, build) {
-  return contract.flags.filter(
-    (f) =>
-      (f.from_build === undefined || (build !== undefined && build >= f.from_build)) &&
-      (f.below_build === undefined || build === undefined || build < f.below_build)
+  return contract.flags.filter((flag) => appliesToBuild(flag, build))
+}
+
+function appliesToBuild(entry, build) {
+  return (
+    (entry.from_build === undefined || (build !== undefined && build >= entry.from_build)) &&
+    (entry.below_build === undefined || build === undefined || build < entry.below_build)
   )
 }
 
@@ -549,7 +552,19 @@ export function buildSdcppReport(contract, inputs, options = {}) {
       })
     )
 
-  return releaseReport(contract, inputs, { findings, skipped, checks: SDCPP_CHECKS, hints: HINTS }, options)
+  // Gather both layouts to count old and new banners across the DGL transition.
+  // Only paths expected in the candidate can have gone missing from it.
+  const build = sdcppBuildOf(candidate.tag)
+  const upstream = contract.upstream && {
+    ...contract.upstream,
+    watched_paths: contract.upstream.watched_paths.filter((path) => appliesToBuild(path, build)),
+  }
+  return releaseReport(
+    { ...contract, upstream },
+    inputs,
+    { findings, skipped, checks: SDCPP_CHECKS, hints: HINTS },
+    options
+  )
 }
 
 /**

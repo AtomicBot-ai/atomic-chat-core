@@ -26,6 +26,7 @@ import {
 } from '../../scripts/lib/sdcpp-surface.mjs'
 import type { ReleaseAssetInfo, SdcppContract } from '../../scripts/lib/sdcpp-surface.mjs'
 import { liveModelPath, sdcppHostArchive, sdcppInstallManifest } from '../../scripts/lib/sdcpp-fixtures.mjs'
+import { countStrings } from '../../scripts/lib/engine-surface.mjs'
 import { coreMatrix, requiredLiveTests } from '../../scripts/lib/engine-results.mjs'
 import type { EngineCandidateConfig } from '../../scripts/lib/engine-results.mjs'
 import { expandLiveEnv, liveModelsKey } from '../../scripts/lib/live-fixtures.mjs'
@@ -448,6 +449,39 @@ describe('the sd.cpp surface report', () => {
     ])
     expect(report.inputs.candidate).toMatchObject({ tag: FORK.tag, upstream: { tag: 'master-883-137f740' } })
     expect(report.inputs.same_as_pin).toBe(false)
+  })
+
+  it.each([
+    ['master-1113-aaaaaaa', 'src/pipeline/image.cpp'],
+    ['master-1114-6cd0ef1', 'src/dgl/ops/sampling.cpp'],
+    ['master-1147-3b0426f-a77f6856', 'src/dgl/ops/sampling.cpp'],
+  ])('checks the sampling source for %s and warns if it disappears', (tag, expectedPath) => {
+    const watched = (contract.upstream?.watched_paths ?? []).map(({ path }) => ({
+      path,
+      exists: false,
+      additions: 0,
+      deletions: 0,
+    }))
+    const report = buildSdcppReport(contract, {
+      candidate: side(tag, 'AtomicBot-ai/stable-diffusion.cpp', names(FORK)),
+      pin: null,
+      upstream: { available: true, method: 'git', base: '', head: '', commits: [], watched },
+    })
+    const warnings = ids(report.findings, 'warn')
+    expect(warnings).toContain(`upstream.watched_paths/${expectedPath}`)
+    const otherLayout = expectedPath.startsWith('src/pipeline') ? /src\/(dgl|api)\// : /src\/pipeline\//
+    expect(warnings.filter((id) => otherLayout.test(id))).toEqual([])
+  })
+
+  it('counts each sampling banner in the sources and detects the loss of its last spelling', () => {
+    const counts = (line: string) => {
+      const strings = countStrings(contract, { source: line })
+      return [strings['progress.generating-image'], strings['progress.generating-video']]
+    }
+    expect(counts('LOG_INFO("generating image: %d/%d - seed %d")')).toEqual([1, 0])
+    expect(counts('LOG_INFO("generating video: %d/%d - seed %d")')).toEqual([0, 1])
+    expect(counts('LOG_INFO("sampling started: method=%s, steps=%zu")')).toEqual([1, 1])
+    expect(counts('LOG_INFO("sampling completed, taking %.2fs")')).toEqual([0, 0])
   })
 
   it('is an error, not a pass, when the candidate could not be run', () => {

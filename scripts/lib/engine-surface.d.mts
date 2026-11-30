@@ -195,7 +195,7 @@ export declare function checkWatched(
   upstream: Extract<SurfaceUpstream, { available: true }>
 ): Finding[]
 export declare function countStrings(
-  contract: SurfaceContract,
+  contract: Pick<SurfaceContract, 'strings'>,
   files: Readonly<Record<string, string>>
 ): Record<string, number>
 export declare function checkStrings(

@@ -31,6 +31,7 @@ export interface SdcppContract {
     text: string
     channel?: string
     source?: string | null
+    match?: string
     upstream_text?: string | null
     severity_if_lost?: Severity
   }>
@@ -47,7 +48,7 @@ export interface SdcppContract {
   upstream?: {
     repo?: string
     branch?: string
-    watched_paths: Array<{ path: string; why: string }>
+    watched_paths: Array<{ path: string; why: string; from_build?: number; below_build?: number }>
     release_note_keywords: Array<{ pattern: string; severity: 'warn' | 'info' }>
   }
 }

@@ -93,7 +93,12 @@ export class ProgressTracker {
       }
     }
     // The sampling banner (an image's or a clip's) ends a tile pass whose last redraw was lost.
-    else if (line.includes('generating image:') || line.includes('generating video:')) this.tiles = undefined
+    else if (
+      line.includes('sampling started:') ||
+      line.includes('generating image:') ||
+      line.includes('generating video:')
+    )
+      this.tiles = undefined
     const redraw = isProgressRedraw(line)
     if (!redraw) {
       if (this.log.length === JOB_LOG_LINES) this.log.shift()
