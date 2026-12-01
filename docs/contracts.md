@@ -415,3 +415,7 @@ The authenticated control API serves upstream GGUF drafters independently of cha
 | GET /models/llamacpp-upstream/*modelId/drafter/selection | Read just the selected ID for chat routing. |
 
 The data folder holds `llamacpp/drafters/<sha256>.gguf` and its inventory in `llamacpp/drafters/index.json`. Each model installation can contain `upstream-drafter.json` with its selected content ID and target-file identity. Legacy installations default to no DSpark selection.
+
+### Local LoRA import
+
+On the loopback control listener, `GET /atomic/v1/loras/import-models?format=gguf|safetensors` returns installed candidates as `{ mode, model }[]`. `POST /atomic/v1/loras/import` accepts `{ path, mode, model }` and returns the installed artifact. A local artifact has `source: "local"`, a filename, size, SHA-256, mode and target. Import does not select it. Clients use the existing choices API to activate an adapter.
