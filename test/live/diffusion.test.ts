@@ -33,9 +33,11 @@
  * model files are read where they are. Nothing is written outside the temporary folder.
  */
 import { spawnSync } from 'node:child_process'
-import { cp, mkdir, readFile, stat } from 'node:fs/promises'
+import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { join } from 'node:path'
+import { availableMacBytes } from '../../scripts/lib/sdcpp-memory-check.mjs'
+import type { SdcppMemory } from '../../scripts/lib/engine-results.mjs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { prepareSdcppTree, writeInstallRecord } from '../../src/diffusion/install.js'
 import { findSdOption, parseSdHelp, sdcppBuildOf, sdFlagsForBuild } from '../../scripts/lib/sdcpp-surface.mjs'
@@ -193,6 +195,22 @@ describe.skipIf(!ENABLED)('a real stable-diffusion.cpp engine', () => {
         ...(LLM ? { llm: LLM } : {}),
         ...(LLM_VISION ? { llmVision: LLM_VISION } : {}),
       }
+      const memory: SdcppMemory = {}
+      const reportDir = process.env['ATOMIC_LIVE_REPORT_DIR']
+      async function recordMemory(stage: 'before_load' | 'before_generation' | 'failure', details?: string) {
+        if (process.platform !== 'darwin' || !reportDir) return
+        if (stage === 'failure') {
+          const refusal = /RAM (?:weight|graph) capacity exceeded[^\n]*/.exec(details ?? '')?.[0]
+          if (!refusal) return
+          memory.refusal = refusal
+        } else {
+          const sample = spawnSync('/usr/bin/vm_stat', [], { encoding: 'utf8' })
+          memory[stage] = availableMacBytes(sample.stdout ?? '')
+        }
+        await mkdir(reportDir, { recursive: true })
+        await writeFile(join(reportDir, 'sdcpp-memory.json'), JSON.stringify(memory))
+      }
+      await recordMemory('before_load')
       const loaded = await client.loadDiffusionModel({
         modelId: `${FAMILY}:live`,
         family: FAMILY,
@@ -216,6 +234,7 @@ describe.skipIf(!ENABLED)('a real stable-diffusion.cpp engine', () => {
       expect(capabilities.workflows).toContain('create')
 
       // A small, quick generation: the step bar must be the one we parse.
+      await recordMemory('before_generation')
       const { jobId } = await client.generateImage({
         prompt: 'a small red cube on a white table, studio photo',
         width: 256,
@@ -226,6 +245,7 @@ describe.skipIf(!ENABLED)('a real stable-diffusion.cpp engine', () => {
         seed: 7,
       })
       const done = await untilJob(jobId, ['completed', 'failed', 'cancelled'], 15 * 60_000)
+      if (done.state === 'failed') await recordMemory('failure', done.error?.details)
       expect(done.state, JSON.stringify(done.error)).toBe('completed')
       expect(done.outputs).toHaveLength(1)
       const output = done.outputs[0] as ImageJob['outputs'][number]

@@ -302,6 +302,7 @@ export function buildResults({ run, config, resolve, surface, cells, platforms, 
     const pin = byRole.pin
     const pinFailed = new Set(pin.failed_tests ?? [])
     for (const test of cand.failed_tests ?? []) {
+      if (cand.status === 'incomplete' && cand.memory_comparison) continue
       if (pin.status === 'pass' || (pin.failed_tests && !pinFailed.has(test)))
         verdict.candidate_regressions.push({ platform, test })
       else if (pinFailed.has(test)) verdict.core_failures.push({ platform, test })
@@ -431,6 +432,32 @@ export function renderResultsMarkdown(results) {
     )
   }
   lines.push('')
+  const candidate = results.cells.find((c) => c.platform === 'macos-arm64' && c.role === 'candidate')
+  const pin = results.cells.find((c) => c.platform === 'macos-arm64' && c.role === 'pin')
+  if (candidate?.memory || candidate?.memory_comparison) {
+    const pair = candidate.memory_comparison
+    const mib = (bytes) => (Number.isFinite(bytes) ? Math.round(bytes / 1024 ** 2) : 'unknown')
+    lines.push(
+      '## sd.cpp memory on the macOS runner',
+      '',
+      '| run | before load (MiB) | before generation (MiB) |',
+      '|---|---:|---:|'
+    )
+    const rows = [
+      ['candidate', pair?.initial ?? candidate.memory],
+      ['pin', pin?.memory],
+    ]
+    if (pair) rows.push(['candidate retry', pair.retry])
+    for (const [label, memory] of rows) {
+      lines.push(`| ${label} | ${mib(memory?.before_load)} | ${mib(memory?.before_generation)} |`)
+    }
+    if (pair)
+      lines.push(
+        '',
+        `First refusal: ${pair.initial?.refusal}. Retry: ${pair.retry_status}. Comparable memory: ${pair.comparable}.`
+      )
+    lines.push('')
+  }
   const v = results.verdict
   for (const [title, list] of [
     ['Candidate regressions (the pin passes)', v.candidate_regressions],

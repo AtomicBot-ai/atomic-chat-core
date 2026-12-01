@@ -32,6 +32,7 @@
 // CI passes its inputs as env (ENGINE, TAG, REPO, CANDIDATE_ID, CORE_REF, PIN, CONF_REF, SUITES);
 // flags win over env; an empty REPO is the engine's own (`default_repo`). GITHUB_TOKEN / GH_TOKEN
 // lift the API rate limit.
+import { liveJobs, onlyRamFailure, pairedResult } from './lib/sdcpp-memory-check.mjs'
 import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
@@ -416,7 +417,7 @@ async function cmdResolve(argv) {
     conf_sha: resolved.conf.sha ?? '',
     core_sha: resolved.core.sha ?? '',
     complete: String(resolved.candidate.complete),
-    live_matrix: JSON.stringify(resolved.live_matrix),
+    live_matrix: JSON.stringify(liveJobs(o.engine, resolved.live_matrix)),
     core_matrix: JSON.stringify(coreMatrix(config.platforms)),
     // GitHub's own default when the engine sets none.
     live_timeout_minutes: String(config.live_timeout_minutes ?? 360),
@@ -491,6 +492,60 @@ function cmdLive(argv) {
   if (!o.fixtures || !o.report) throw new Error('live needs --fixtures <dir> and --report <file>')
   runLive({ config: engineConfig(o.engine), fixtures: o.fixtures, report: o.report })
   // The verdict is the cell's to give, from the report: a red test is not a tool failure.
+  return 0
+}
+
+function cmdPairedSdLive(argv) {
+  const { values: o } = parseArgs({
+    args: argv,
+    options: {
+      candidate: { type: 'string' },
+      pin: { type: 'string' },
+      out: { type: 'string' },
+      os: { type: 'string' },
+    },
+  })
+  const config = engineConfig('sd-cpp')
+  const platform = 'macos-arm64'
+  const attempt = (role, label) => {
+    const fixtures = o[role]
+    const fixture = readJsonIf(join(fixtures, 'fixture.json'))
+    const report = join(o.out, label + '.vitest.json')
+    const exit = runLive({ config, fixtures, report })
+    const vitest = readJsonIf(report)
+    const cell = liveCell({
+      platform,
+      os: o.os,
+      role,
+      tag: fixture.tag,
+      repo: fixture.repo,
+      fixture,
+      vitest,
+      required: requiredLiveTests(config.required_live_tests, platform, fixture.tag),
+    })
+    cell.memory = readJsonIf(join(observedDir(report), 'sdcpp-memory.json'))
+    // An unhandled error or a teardown failure can coexist with passing assertions.
+    const suiteError = vitest?.testResults?.some(
+      (suite) =>
+        suite.status === 'failed' && !suite.assertionResults?.some((test) => test.status === 'failed')
+    )
+    if (
+      suiteError ||
+      vitest?.wasInterrupted ||
+      (cell.status === 'pass' && (exit !== 0 || !vitest?.success))
+    ) {
+      cell.status = 'incomplete'
+      cell.error = 'Vitest did not finish cleanly'
+    }
+    return cell
+  }
+  const first = attempt('candidate', 'initial')
+  const pin = attempt('pin', 'pin')
+  const candidate = onlyRamFailure(first) ? pairedResult(first, pin, attempt('candidate', 'retry')) : first
+  for (const cell of [pin, candidate]) {
+    writeJson(join(o.out, 'live-' + platform + '-' + cell.role + '.json'), cell)
+    console.log(`live ${platform} ${cell.role} ${cell.tag}: ${cell.status}`)
+  }
   return 0
 }
 
@@ -848,7 +903,14 @@ async function cmdLocal(argv) {
   return results.status === 'pass' ? 0 : 1
 }
 
-const COMMANDS = { resolve: cmdResolve, live: cmdLive, cell: cmdCell, results: cmdResults, local: cmdLocal }
+const COMMANDS = {
+  'resolve': cmdResolve,
+  'live': cmdLive,
+  'paired-sd-live': cmdPairedSdLive,
+  'cell': cmdCell,
+  'results': cmdResults,
+  'local': cmdLocal,
+}
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [name, ...rest] = process.argv.slice(2)
