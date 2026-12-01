@@ -1487,6 +1487,21 @@ describe('LoRA checkpoint discovery through the owner', () => {
     expect(await cached.json()).toMatchObject({ target, results: result.results })
   })
 
+  it('offers only installed chat and media bases to the LoRA import dialog', async () => {
+    await data.writeModel('my-chat')
+    await data.writeModel('embed', { embedding: true })
+    const incomplete = await data.writeModel('partial')
+    await rm(join(incomplete, 'model.gguf'))
+    const core = await createCore()
+    const bases = (format: string) =>
+      fetch(core.control.url + '/atomic/v1/loras/import-models?format=' + format, {
+        headers: { authorization: 'Bearer ' + core.controlToken },
+      })
+    expect(await (await bases('gguf')).json()).toEqual([{ model: 'my-chat', mode: 'chat' }])
+    expect(await (await bases('safetensors')).json()).toEqual([])
+    expect((await bases('zip')).status).toBe(400)
+  })
+
   it('derives the base of a quantized media model from its declared provenance and respects the mode', async () => {
     const core = await createCore({
       fetch: async () => Response.json({ tags: ['base_model:quantized:black-forest-labs/FLUX.1-schnell'] }),
