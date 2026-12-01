@@ -1,14 +1,15 @@
-import type { AtomicCatalogEntry } from '../client/model-catalog.js'
+import type { AtomicModelCatalog } from '../client/model-catalog.js'
 /**
  * The dependency wiring behind `AtomicCore.create()`: take the instance lock, open every store, build
  * the runtimes and backend services, start the control listener, construct the facade, reap what a
  * previous owner left running and only then publish the endpoint.
  */
 
-import { lstat } from 'node:fs/promises'
+import { lstat, stat } from 'node:fs/promises'
 import catalogBaseline from '../client/model-catalog-baseline.json' with { type: 'json' }
 import { FifoLock } from '../runtime/shared/fifo-lock.js'
 import { LoraService } from '../drafters/lora-service.js'
+import { installedMediaBases } from '../drafters/lora-import.js'
 import { catalogLoras } from '../drafters/lora-catalog.js'
 import { DrafterDiscovery, repoId } from '../drafters/catalog.js'
 import {
@@ -316,6 +317,7 @@ export async function createAtomicCore(
       attachmentMutations
     )
     const mediaCheckpoints = new DrafterDiscovery(options.fetch ?? fetch)
+    let loraModels: Pick<AtomicModelCatalog, 'models'> = catalogBaseline
     const loras: LoraService = new LoraService(
       layout.root,
       downloader,
@@ -323,15 +325,28 @@ export async function createAtomicCore(
       catalogLoras(catalogBaseline),
       (model, previous) => drafters.checkpoint(model, previous),
       (model, rollback) => upstreamRuntime.recreateSession(model, rollback),
-      async () => catalogLoras(await loadHostModelCatalog(options.env, options.fetch)),
+      async () => {
+        loraModels = await loadHostModelCatalog(options.env, options.fetch)
+        return catalogLoras(loraModels)
+      },
       async (mode, model) => {
-        const entry = (catalogBaseline.models as Record<string, AtomicCatalogEntry>)[
-          'diffusion:' + model.split(':')[0]
-        ]
+        const entry = loraModels.models['diffusion:' + model.split(':')[0]]
         if (entry?.kind !== 'diffusion' || entry.definition.modality !== mode) return
         const transformer = entry.definition.transformer as { repo?: string } | undefined
         if (repoId(transformer?.repo))
           return mediaCheckpoints.checkpoint(transformer.repo).catch(() => undefined)
+      },
+      async (format) => {
+        if (format === 'safetensors') return installedMediaBases(loraModels, await diffusion.listModelFiles())
+        const registry = registries.get(LOCAL_PROVIDER) as ModelRegistry
+        const rows = await registry.listChatModels()
+        const installed = await Promise.all(
+          rows.map(async ({ id, yml }) => {
+            const info = await stat(registry.resolvePaths(yml).modelPath).catch(() => undefined)
+            return info?.isFile() ? [{ model: id, mode: 'chat' as const }] : []
+          })
+        )
+        return installed.flat()
       },
       attachmentMutations
     )

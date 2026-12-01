@@ -62,3 +62,7 @@ For FastFlowLM on Ubuntu, replay the Linux preparation request through the deskt
 ## FastFlowLM prepared operation, chat and maintenance
 
 With the two staging binaries and the same Qwen3 fixture, dismiss and reopen preparation before and after consent. Cancel before a launcher claims the step and check that a new operation can start. Once claimed, reconnect without starting a second installer. Verify the displayed identity after activation. After installation, send a streaming request, stop it, send an ordinary request, then replace and remove the variant. Restart the owner while the maintenance guard is held and verify that the model cannot be loaded until installer recovery completes. Record Windows and Linux outcomes separately.
+
+## Local LoRA import
+
+During desktop release verification, open Hub → LoRA from the settings of an installed upstream chat model. Pick a GGUF adapter, confirm the preselected installation, and verify that the adapter appears in its choices while the existing session continues. Select it explicitly and send a message. Repeat with a diffusion safetensors adapter for an installed image or video base. Restart the app, remove the adapter from Downloads, and verify that the original file is still present.

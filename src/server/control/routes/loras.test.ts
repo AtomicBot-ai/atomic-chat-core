@@ -5,6 +5,8 @@ it('round-trips a nested model selection and rejects invalid modes and IDs', asy
   const server = await startControlHarness({
     loras: {
       list: vi.fn(),
+      importFile: vi.fn(),
+      importModels: vi.fn(),
       search: vi.fn(),
       install: vi.fn(),
       remove: vi.fn(),

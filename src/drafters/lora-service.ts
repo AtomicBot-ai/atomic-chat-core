@@ -1,13 +1,14 @@
 import { FifoLock } from '../runtime/shared/fifo-lock.js'
-import { open, rm, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { copyFile, mkdir, realpath, rename, rm, stat } from 'node:fs/promises'
+import { basename, extname, isAbsolute, join } from 'node:path'
 import { AtomicCoreError } from '../contracts/index.js'
-import { sha256File, type Downloader } from '../downloads/index.js'
-import { hfResolveUrl, readGgufMetadataFromFile } from '../models/index.js'
+import { diskWriteErrToString, sha256File, type Downloader } from '../downloads/index.js'
+import { hfResolveUrl } from '../models/index.js'
+import { randomUUID, createHash } from 'node:crypto'
+import { inspectAdapter, type LoraImportModel } from './lora-import.js'
 import { fileId } from './catalog.js'
 import { optionalJson, save } from './storage.js'
 import {
-  hasLoraTensors,
   discoverLoras,
   bundledLoras,
   type LoraArtifact,
@@ -16,8 +17,15 @@ import {
 } from './lora-catalog.js'
 
 type Catalog = ReturnType<typeof catalogLoras>
+type InstalledLora =
+  | LoraArtifact
+  | (Omit<LoraArtifact, 'repo' | 'revision'> & {
+      source: 'local'
+      repo?: never
+      installation?: string
+    })
 interface Inventory {
-  files: LoraArtifact[]
+  files: InstalledLora[]
   selections: Record<string, { id: string; target: string; signature: string }>
 }
 interface Identity {
@@ -29,30 +37,15 @@ export interface LoraLease {
   file: string
   release: () => void
 }
-async function validateAdapter(path: string, mode: LoraMode) {
-  if (mode === 'chat') {
-    const { metadata } = await readGgufMetadataFromFile(path)
-    if (metadata['adapter.type'] === 'lora' && metadata['general.type'] === 'adapter') return
-  } else {
-    const handle = await open(path, 'r')
-    try {
-      const prefix = Buffer.alloc(8)
-      if ((await handle.read(prefix)).bytesRead === 8) {
-        const length = Number(prefix.readBigUInt64LE())
-        if (length > 0 && length <= 8 * 1024 * 1024) {
-          const bytes = Buffer.alloc(length)
-          if (
-            (await handle.read(bytes)).bytesRead === length &&
-            hasLoraTensors(JSON.parse(bytes.toString('utf8')))
-          )
-            return
-        }
-      }
-    } finally {
-      await handle.close()
-    }
-  }
-  throw new AtomicCoreError('MODEL_FILE_CORRUPT', 'The file does not contain supported LoRA adapter weights.')
+function installationKey(model: string, identity: Identity) {
+  return createHash('sha256')
+    .update(JSON.stringify([model, identity.signature]))
+    .digest('hex')
+}
+function matches(row: InstalledLora, mode: LoraMode, model: string, identity: Identity) {
+  if (row.mode !== mode) return false
+  if ('installation' in row && row.installation) return row.installation === installationKey(model, identity)
+  return row.target.toLowerCase() === identity.target?.toLowerCase()
 }
 
 export class LoraService {
@@ -76,6 +69,7 @@ export class LoraService {
     private restart: (model: string, rollback: () => Promise<void>) => Promise<unknown>,
     private refresh: () => Promise<Catalog>,
     private mediaIdentity: (mode: LoraMode, model: string) => Promise<string | undefined>,
+    readonly importModels: (format: 'gguf' | 'safetensors') => Promise<LoraImportModel[]>,
     private mutations = new FifoLock()
   ) {
     this.remember(catalog.files)
@@ -89,7 +83,7 @@ export class LoraService {
   private async state(): Promise<Inventory> {
     return (await optionalJson<Inventory>(this.index)) ?? { files: [], selections: {} }
   }
-  private path(row: LoraArtifact) {
+  private path(row: InstalledLora) {
     if (!fileId(row.sha256)) throw new AtomicCoreError('INVALID_ARGUMENT', 'Invalid LoRA file ID.')
     return row.mode === 'chat'
       ? join('loras', 'chat', row.sha256 + '.gguf')
@@ -147,12 +141,16 @@ export class LoraService {
         partial = true
       }
     }
-    this.remember((await this.state()).files)
+    const installed = (await this.state()).files
+    this.remember(installed.filter((row): row is LoraArtifact => !('source' in row)))
     const words = q.toLowerCase().trim().split(/\s+/)
     const bundled = snapshot?.published.results ?? []
-    const matchesQuery = (row: LoraArtifact) =>
+    const matchesQuery = (row: InstalledLora) =>
       words.every((w) => [row.repo, row.file, row.target, row.mode].join(' ').toLowerCase().includes(w))
     const rows = [
+      ...installed.filter(
+        (row) => 'source' in row && (!target || target.toLowerCase() === row.target.toLowerCase())
+      ),
       ...bundled.filter(
         (r) => !target || target.toLowerCase() === repoKey || r.target.toLowerCase() === target.toLowerCase()
       ),
@@ -160,7 +158,7 @@ export class LoraService {
         .filter((row) => !target || target.toLowerCase() === row.target.toLowerCase())
         .sort((a, b) => Number(b.repo.toLowerCase() === repoKey) - Number(a.repo.toLowerCase() === repoKey)),
     ]
-    const unique = new Map<string, LoraArtifact>()
+    const unique = new Map<string, InstalledLora>()
     for (const row of rows) if (matchesQuery(row) && !unique.has(row.sha256)) unique.set(row.sha256, row)
     return { partial, target, results: [...unique.values()] }
   }
@@ -174,6 +172,16 @@ export class LoraService {
     return task
   }
   private async download(row: LoraArtifact) {
+    const existing = (await this.state()).files.find((file) => file.sha256 === row.sha256)
+    if (existing && 'source' in existing) {
+      if (existing.mode !== row.mode || existing.target.toLowerCase() !== row.target.toLowerCase())
+        throw new AtomicCoreError(
+          'MODEL_INCOMPATIBLE',
+          'These weights are installed for a different base model.'
+        )
+      await this.verify(existing)
+      return
+    }
     const relative = this.path(row)
     await this.downloader.download(
       'lora:' + row.sha256,
@@ -190,12 +198,87 @@ export class LoraService {
     )
     const path = join(this.root, relative)
     await this.verify(row)
-    await validateAdapter(path, row.mode)
+    await inspectAdapter(path, row.mode)
     await this.mutations.run(async () => {
       const state = await this.state()
-      state.files = state.files.filter((r) => r.sha256 !== row.sha256).concat(row)
+      const existing = state.files.find((r) => r.sha256 === row.sha256)
+      if (existing) {
+        if (existing.mode !== row.mode || existing.target.toLowerCase() !== row.target.toLowerCase())
+          throw new AtomicCoreError(
+            'MODEL_INCOMPATIBLE',
+            'These weights are installed for a different base model.'
+          )
+        return
+      }
+      state.files.push(row)
       await save(this.index, state)
     })
+  }
+  async importFile(path: string, mode: LoraMode, model: string) {
+    const format = mode === 'chat' ? 'gguf' : 'safetensors'
+    if (!isAbsolute(path) || extname(path).toLowerCase() !== '.' + format || !(await stat(path)).isFile())
+      throw new AtomicCoreError('INVALID_ARGUMENT', 'Choose a local .' + format + ' file.')
+    const models = await this.importModels(format)
+    if (!models.some((m) => m.mode === mode && m.model === model))
+      throw new AtomicCoreError('INVALID_ARGUMENT', 'Choose an installed base model.')
+    const dir = join(this.root, mode === 'chat' ? 'loras/chat' : 'diffusion/loras')
+    await mkdir(dir, { recursive: true })
+    const staged = join(dir, '.' + randomUUID() + '.tmp')
+    try {
+      await copyFile(path, staged).catch((error: unknown) => {
+        throw new AtomicCoreError('IO_ERROR', diskWriteErrToString(error, 0, 0))
+      })
+      const base = await inspectAdapter(staged, mode)
+      const sha256 = await sha256File(staged)
+      const size = (await stat(staged)).size
+      return await this.mutations.run(async () => {
+        const ctx = await this.identity(mode, model)
+        if (ctx.target && base && ctx.target.toLowerCase() !== base.toLowerCase())
+          throw new AtomicCoreError(
+            'MODEL_INCOMPATIBLE',
+            'This adapter declares a different base model: ' + base
+          )
+        const state = await this.state()
+        const previous = state.files.find((row) => row.sha256 === sha256)
+        if (previous) {
+          if (!matches(previous, mode, model, ctx))
+            throw new AtomicCoreError(
+              'MODEL_INCOMPATIBLE',
+              'These weights are installed for a different base model.'
+            )
+          await this.verify(previous)
+          return previous
+        }
+        if (this.transfers.has(sha256))
+          throw new AtomicCoreError('JOB_BUSY', 'These weights are being downloaded.')
+        const row: InstalledLora = {
+          source: 'local',
+          sha256,
+          file: basename(path),
+          target: ctx.target ?? base ?? model,
+          mode,
+          size,
+          ...(!ctx.target ? { installation: installationKey(model, ctx) } : {}),
+        }
+        const dest = join(this.root, this.path(row))
+        if ((await realpath(path)) === (await realpath(dest).catch(() => undefined)))
+          throw new AtomicCoreError(
+            'INVALID_ARGUMENT',
+            'Choose a source file outside the managed adapter store.'
+          )
+        await rename(staged, dest)
+        try {
+          state.files.push(row)
+          await save(this.index, state)
+        } catch (e) {
+          await rm(dest, { force: true })
+          throw e
+        }
+        return row
+      })
+    } finally {
+      await rm(staged, { force: true })
+    }
   }
   cancel(id: string) {
     return this.downloader.cancel('lora:' + id)
@@ -220,10 +303,9 @@ export class LoraService {
   async choices(mode: LoraMode, model: string) {
     const state = await this.state()
     const binding = state.selections[mode + ':' + model]
-    const { target, source, signature } = await this.identity(mode, model)
-    const files = state.files.filter(
-      (row) => row.mode === mode && row.target.toLowerCase() === target?.toLowerCase()
-    )
+    const ctx = await this.identity(mode, model)
+    const { target, source, signature } = ctx
+    const files = state.files.filter((row) => matches(row, mode, model, ctx))
     return {
       target,
       ...(source ? { source } : {}),
@@ -232,7 +314,7 @@ export class LoraService {
       files,
     }
   }
-  private async verify(row: LoraArtifact) {
+  private async verify(row: InstalledLora) {
     const path = join(this.root, this.path(row))
     const info = await stat(path)
     const signature = [info.size, info.mtimeMs, info.ctimeMs].join(':')
@@ -249,10 +331,7 @@ export class LoraService {
     if (!binding) return
     const ctx = await this.identity(mode, model, binding)
     if (ctx.signature !== binding.signature) return
-    const row = state.files.find(
-      (r) =>
-        r.sha256 === binding.id && r.mode === mode && r.target.toLowerCase() === ctx.target?.toLowerCase()
-    )
+    const row = state.files.find((r) => r.sha256 === binding.id && matches(r, mode, model, ctx))
     if (!row)
       throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'The selected adapter no longer matches this model.')
     return this.verify(row)
@@ -279,14 +358,16 @@ export class LoraService {
       const key = mode + ':' + model
       const ctx = await this.identity(mode, model, state.selections[key])
       if (id !== null) {
-        const row = state.files.find(
-          (r) => r.sha256 === id && r.mode === mode && r.target.toLowerCase() === ctx.target?.toLowerCase()
-        )
+        const row = state.files.find((r) => r.sha256 === id && matches(r, mode, model, ctx))
         if (!row)
           throw new AtomicCoreError('INVALID_ARGUMENT', 'Choose an installed adapter for this checkpoint.')
         await this.verify(row)
       }
-      await this.change(state, key, id ? { id, signature: ctx.signature, target: ctx.target! } : undefined)
+      await this.change(
+        state,
+        key,
+        id ? { id, signature: ctx.signature, target: ctx.target ?? model } : undefined
+      )
     })
   }
   private async change(state: Inventory, key: string, next: Inventory['selections'][string] | undefined) {

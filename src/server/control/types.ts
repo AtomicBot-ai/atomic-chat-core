@@ -498,7 +498,10 @@ export interface ModelCompatibilityControl {
 }
 
 export interface ControlServerDeps {
-  loras?: Pick<LoraService, 'list' | 'search' | 'choices' | 'select' | 'install' | 'cancel' | 'remove'>
+  loras?: Pick<
+    LoraService,
+    'importModels' | 'importFile' | 'list' | 'search' | 'choices' | 'select' | 'install' | 'cancel' | 'remove'
+  >
   drafters?: Pick<
     DrafterService,
     'list' | 'search' | 'variants' | 'install' | 'cancel' | 'remove' | 'selection' | 'choices' | 'select'
