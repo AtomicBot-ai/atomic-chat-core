@@ -49,7 +49,21 @@ export interface Counts {
   skipped: number
 }
 
+export interface SdcppMemory {
+  before_load?: number | null
+  before_generation?: number | null
+  refusal?: string
+}
+
 export interface LiveCell {
+  memory?: SdcppMemory
+  memory_comparison?: {
+    initial?: SdcppMemory
+    pin?: SdcppMemory
+    retry?: SdcppMemory
+    retry_status: string
+    comparable: boolean
+  }
   schema?: string
   kind: 'live'
   platform: string

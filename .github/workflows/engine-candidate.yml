@@ -263,14 +263,30 @@ jobs:
           node scripts/fetch-live-fixtures.mjs --out "$RUNNER_TEMP/live" --tag "$TAG" --repo "$REPO" --engine "$ENGINE" \
             --models "$HOME/.cache/atomic-live-models"
           echo "$ENGINE \`$TAG\` from $REPO, $ROLE on $PLATFORM" >> "$GITHUB_STEP_SUMMARY"
+      - name: Fetch the published sd.cpp build on the candidate runner
+        if: steps.fetch.outcome == 'success' && matrix.pin_tag != ''
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PIN_TAG: ${{ matrix.pin_tag }}
+          PIN_REPO: ${{ matrix.pin_repo }}
+        run: |
+          node scripts/fetch-live-fixtures.mjs --out "$RUNNER_TEMP/sd-pin" --tag "$PIN_TAG" --repo "$PIN_REPO" --engine sd-cpp --models "$HOME/.cache/atomic-live-models"
+      - name: Compare sd.cpp builds on the same Mac
+        if: success() && matrix.pin_tag != ''
+        shell: bash
+        env:
+          RUNNER: ${{ matrix.os }}
+        run: |
+          node scripts/engine-candidate.mjs paired-sd-live --candidate "$RUNNER_TEMP/live" --pin "$RUNNER_TEMP/sd-pin" --out "$RUNNER_TEMP/cell" --os "$RUNNER"
       - name: Live tests
-        if: steps.fetch.outcome == 'success'
+        if: steps.fetch.outcome == 'success' && matrix.pin_tag == ''
         shell: bash
         env:
           ENGINE: ${{ inputs.engine }}
         run: node scripts/engine-candidate.mjs live --fixtures "$RUNNER_TEMP/live" --report "$RUNNER_TEMP/live-report.json"
       - name: Live cell
-        if: always()
+        if: always() && matrix.pin_tag == ''
         shell: bash
         env:
           ENGINE: ${{ inputs.engine }}
