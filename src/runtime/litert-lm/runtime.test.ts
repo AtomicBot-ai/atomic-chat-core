@@ -7,6 +7,7 @@ import { makeTmpDataFolder } from '../../../test/helpers/tmp-data-folder.js'
 import type { TmpDataFolder } from '../../../test/helpers/tmp-data-folder.js'
 import type { CoreEvents } from '../../contracts/index.js'
 import { ModelRegistry, serializeModelYml } from '../../models/index.js'
+import { diagnosticTags, loadFailureReport } from '../../telemetry/index.js'
 import type { GpuClaimHook } from '../shared/index.js'
 import { backendRunsOn, engineContext, LITERT_LM_DEFAULT_CONTEXT, LiteRtLmRuntime } from './runtime.js'
 import type { LiteRtLmRuntimeOptions } from './runtime.js'
@@ -250,6 +251,29 @@ describe.skipIf(!POSIX)('LiteRtLmRuntime (task 6.3)', () => {
       code: 'LITERT_LM_HOST_ERROR',
       details: expect.stringMatching(/image not found/),
     })
+  })
+
+  it.each([
+    ['exit-3', 'litert_lm_library_not_loaded'],
+    ['exit-4', 'litert_lm_host_stopped_before_ready'],
+  ])('reports the LiteRT-LM host load detail for %s', async (mode, detail) => {
+    const modelId = 'litert-diagnostic'
+    await variant(modelId)
+    const error: unknown = await runtime({ mode, inspectFile: async () => INFO })
+      .rt.load(modelId)
+      .catch((cause: unknown) => cause)
+    expect(error).toMatchObject({ code: 'LITERT_LM_HOST_ERROR' })
+    const report = loadFailureReport({ provider: 'litert-lm', modelId, error })
+    if (!report?.diagnostic) throw new Error('Expected a LiteRT-LM host load report')
+    const tags = diagnosticTags(report.error, report.diagnostic)
+    expect(report.level).toBe('error')
+    expect(tags).toMatchObject({
+      component: 'runtime',
+      operation: 'load',
+      failure_reason: 'unknown',
+      operation_detail: detail,
+    })
+    expect(JSON.stringify(tags)).not.toContain('private-fixture')
   })
 
   it('reports session:died when the host exits on its own', async () => {

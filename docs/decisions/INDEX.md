@@ -11,6 +11,8 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-02** — [Distinguish LiteRT-LM host startup failures](2026-12-02-distinguish-litert-lm-startup-failures.md)
+
 - **2026-12-02** — [Keep cancelled backend installs out of failure reports](2026-12-02-cancelled-backend-install-reports.md)
 
 - **2026-12-02** — [Report partial download size mismatches as disk I/O](2026-12-02-report-partial-download-size-mismatches.md)
