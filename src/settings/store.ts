@@ -22,6 +22,7 @@
  *  - I/O is injected (`fs`, `now`) so tests run on an in-memory fake.
  */
 
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { AtomicCoreError, DEFAULT_SERVER_SETTINGS } from '../contracts/index.js'
@@ -117,8 +118,8 @@ export interface ImportResult extends ImportOutcome {
 
 /** The subset of `node:fs/promises` the store needs; tests pass an in-memory fake. */
 export interface SettingsFs {
-  readFile(path: string, encoding: 'utf8'): Promise<string>
-  writeFile(path: string, data: string, options?: { encoding?: 'utf8'; mode?: number }): Promise<void>
+  readFile(path: string): Promise<Buffer>
+  writeFile(path: string, data: string | Buffer, options?: { mode?: number; flag?: 'wx' }): Promise<void>
   rename(from: string, to: string): Promise<void>
   mkdir(path: string, options?: { recursive?: boolean }): Promise<string | undefined>
   stat(path: string): Promise<unknown>
@@ -222,6 +223,41 @@ export function normalizeSettingsDocument(raw: Record<string, unknown>, nowMs: n
   }
 }
 
+function parseSettingsFile(path: string, contents: Buffer): Record<string, unknown> {
+  let raw: unknown
+  try {
+    raw = JSON.parse(contents.toString('utf8').replace(/^\uFEFF/, ''))
+  } catch {
+    throw new AtomicCoreError('IO_ERROR', `${path} is not valid JSON. Repair it or restore a valid copy.`)
+  }
+  if (!isRecord(raw)) throw new AtomicCoreError('IO_ERROR', `${path} is not a JSON object`)
+  return raw
+}
+
+async function recoverableSettings(
+  fs: SettingsFs,
+  path: string,
+  ownerScope: SettingsStoreOptions['ownerScope']
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    const backup = `${path}.bak`
+    const raw = parseSettingsFile(backup, await fs.readFile(backup))
+    const revision = raw['revision']
+    if (
+      raw['version'] === SETTINGS_FILE_VERSION &&
+      typeof revision === 'number' &&
+      Number.isSafeInteger(revision) &&
+      revision >= 0 &&
+      (!ownerScope || raw['owner_scope'] === ownerScope) &&
+      ['providers', 'server', 'cloud', 'state'].every((key) => isRecord(raw[key]))
+    )
+      return raw
+  } catch {
+    // An unreadable or damaged backup does not authorize replacing the primary.
+  }
+  return undefined
+}
+
 export class SettingsStore {
   readonly path: string
   private doc: SettingsDocument
@@ -238,7 +274,7 @@ export class SettingsStore {
     this.now = now
   }
 
-  /** Read the file, or create it with schema defaults when absent. Corrupt JSON is an `IO_ERROR`. */
+  /** Read settings, restore a compatible backup when damaged, or create defaults for a missing file. */
   static async open(path: string, options: SettingsStoreOptions = {}): Promise<SettingsStore> {
     const fs = options.fs ?? NODE_FS
     const now = options.now ?? Date.now
@@ -264,19 +300,22 @@ export class SettingsStore {
       return store
     }
 
-    let text: string
+    let contents: Buffer
     try {
-      text = await fs.readFile(path, 'utf8')
+      contents = await fs.readFile(path)
     } catch (e) {
       throw new AtomicCoreError('IO_ERROR', `cannot read ${path}: ${(e as Error).message}`)
     }
-    let raw: unknown
+    let raw: Record<string, unknown>
+    let recovered = false
     try {
-      raw = JSON.parse(text.replace(/^\uFEFF/, ''))
-    } catch (e) {
-      throw new AtomicCoreError('IO_ERROR', `${path} is not valid JSON: ${(e as Error).message}`)
+      raw = parseSettingsFile(path, contents)
+    } catch (error) {
+      const backup = await recoverableSettings(fs, path, options.ownerScope)
+      if (!backup) throw error
+      raw = backup
+      recovered = true
     }
-    if (!isRecord(raw)) throw new AtomicCoreError('IO_ERROR', `${path} is not a JSON object`)
     if (options.ownerScope && raw['owner_scope'] && raw['owner_scope'] !== options.ownerScope)
       throw new AtomicCoreError('CORE_ALREADY_RUNNING', 'This data folder belongs to another core scope.')
     const store = new SettingsStore(
@@ -289,7 +328,24 @@ export class SettingsStore {
       now
     )
     const migrated = store.migrateDefaults()
-    if ((options.ownerScope && !raw['owner_scope']) || migrated) await store.persist()
+    if (recovered) {
+      const archive = `${path}.corrupt-${randomUUID()}`
+      try {
+        await fs.writeFile(archive, contents, { flag: 'wx', mode: 0o600 })
+      } catch (cause) {
+        throw new AtomicCoreError(
+          'IO_ERROR',
+          `Could not preserve damaged settings at ${archive}`,
+          undefined,
+          { cause }
+        )
+      }
+      await store.persist()
+    } else if ((options.ownerScope && !raw['owner_scope']) || migrated) {
+      await store.persist()
+    } else {
+      await store.seedBackup()
+    }
     return store
   }
 
@@ -572,13 +628,30 @@ export class SettingsStore {
     return run
   }
 
+  private async seedBackup(): Promise<void> {
+    try {
+      await this.fs.stat(`${this.path}.bak`)
+    } catch (error) {
+      if (isEnoent(error)) await this.backup(JSON.stringify(this.doc, null, 2) + '\n')
+    }
+  }
+
+  private async backup(text: string): Promise<void> {
+    // A backup failure must not roll back an already committed primary in memory.
+    await this.writeAtomically(`${this.path}.bak`, text).catch(() => {})
+  }
+
+  private async writeAtomically(path: string, text: string): Promise<void> {
+    const tmp = `${path}.tmp`
+    await this.fs.writeFile(tmp, text, { mode: 0o600 })
+    await this.fs.rename(tmp, path)
+  }
+
   private async persist(): Promise<void> {
     const text = JSON.stringify(this.doc, null, 2) + '\n'
-    const tmp = `${this.path}.tmp`
     try {
       await this.fs.mkdir(dirname(this.path), { recursive: true })
-      await this.fs.writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 })
-      await this.fs.rename(tmp, this.path)
+      await this.writeAtomically(this.path, text)
     } catch (e) {
       // Keep the OS errno (`EPERM`, `EACCES`, `ENOSPC`, …) reachable for failure diagnostics; the
       // wire body still carries only code and message.
@@ -586,6 +659,7 @@ export class SettingsStore {
         cause: e,
       })
     }
+    await this.backup(text)
   }
 }
 

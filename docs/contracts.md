@@ -112,7 +112,8 @@ A case the port deliberately does not reproduce is listed under `comparator_note
 `index.json` and asserted as the corrected behaviour, never skipped. A set whose port
 has not landed yet is validated for shape only, and `docs/testing-critical-flows.md` lists it as not replayed.
 
-New data paths: `<data>/atomic-core/` (settings.json, credentials.json, optimal-backend.json,
+New data paths: `<data>/atomic-core/` (settings.json, settings.json.bak and settings.json.corrupt-<uuid>
+for local settings recovery, credentials.json, optimal-backend.json,
 bad-backends.json (llama.cpp packs this machine could not run, keyed by provider, backend and GPU driver; binary failures also match the release tag),
 instance.lock (during stale recovery: instance.lock.takeover and one instance.lock.recover-<pid>-<start-seconds-or-unknown>-<uuid> per contender), control-token, processes.json, logs/, remote-access-tunnel.json, cloudflared-empty.yml,
 media-catalog.cache.json), `<data>/diffusion/remote-jobs.json` (remote clips still running at a provider),

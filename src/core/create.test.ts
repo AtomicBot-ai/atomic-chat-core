@@ -100,6 +100,27 @@ describe('managed runtime containers at startup', () => {
 })
 
 describe('taking ownership', () => {
+  it('starts with backed-up settings and saves the damaged file byte for byte', async () => {
+    const options = { ownerScope: 'app', telemetry: false } as const
+    const original = await createCore(options)
+    await original.settings.update('llamacpp-upstream', { parallel: 8 })
+    const settingsPath = data.layout.core.settings
+    const saved = await readFile(settingsPath)
+    await original.shutdown()
+    const damaged = Buffer.concat([Buffer.from('{"partial":'), Buffer.from([0xff])])
+    await writeFile(settingsPath, damaged)
+
+    const restored = await createCore(options)
+
+    expect(restored.settings.get('llamacpp-upstream')['parallel']).toBe(8)
+    expect(await readFile(settingsPath)).toEqual(saved)
+    const archives = (await readdir(data.layout.core.dir)).filter((name) =>
+      name.startsWith('settings.json.corrupt-')
+    )
+    expect(archives).toHaveLength(1)
+    expect(await readFile(join(data.layout.core.dir, archives[0]!))).toEqual(damaged)
+  })
+
   it('expires an app owner after its registration vanishes, without changing CLI lifetime', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     try {

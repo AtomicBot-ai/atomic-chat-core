@@ -10,13 +10,13 @@ class FakeFs implements SettingsFs {
   readonly files = new Map<string, string>()
   renameError: Error | undefined
 
-  async readFile(path: string): Promise<string> {
+  async readFile(path: string): Promise<Buffer> {
     const text = this.files.get(path)
     if (text === undefined) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
-    return text
+    return Buffer.from(text)
   }
-  async writeFile(path: string, data: string): Promise<void> {
-    this.files.set(path, data)
+  async writeFile(path: string, data: string | Buffer): Promise<void> {
+    this.files.set(path, data.toString())
   }
   async rename(from: string, to: string): Promise<void> {
     if (this.renameError) throw this.renameError
