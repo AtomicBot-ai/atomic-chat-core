@@ -653,7 +653,11 @@ export class SettingsStore {
       await this.fs.mkdir(dirname(this.path), { recursive: true })
       await this.writeAtomically(this.path, text)
     } catch (e) {
-      throw new AtomicCoreError('IO_ERROR', `cannot write ${this.path}: ${(e as Error).message}`)
+      // Keep the OS errno (`EPERM`, `EACCES`, `ENOSPC`, …) reachable for failure diagnostics; the
+      // wire body still carries only code and message.
+      throw new AtomicCoreError('IO_ERROR', `cannot write ${this.path}: ${(e as Error).message}`, undefined, {
+        cause: e,
+      })
     }
     await this.backup(text)
   }

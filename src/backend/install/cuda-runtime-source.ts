@@ -16,7 +16,8 @@
  *
  * An incomplete runtime is replaced as a whole from one source: existing cuBLAS and cuBLASLt may
  * belong to different releases, so filling only the missing filenames is not enough. A failed copy is never reported as a successful repair; the caller decides how to
- * handle a pack that remains unusable.
+ * handle a pack that remains unusable. A donor whose listed DLL disappears before the copy (antivirus
+ * quarantine, concurrent pack update) is an unusable source, not a fatal install error.
  */
 
 import { copyFile, mkdir, readdir, rm } from 'node:fs/promises'
@@ -123,6 +124,13 @@ function archOfPack(provider: string, backend: string): 'x64' | 'arm64' {
 
 const defaultList = (dir: string) => readdir(dir).catch(() => [] as string[])
 
+/** An entry named by the listing that is gone before the copy: this donor cannot supply the set. */
+function donorEntryMissing(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  const code = (error as NodeJS.ErrnoException).code
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
 /** Copy `names` from `fromDir` into `toDir` when it has every one of them (case-insensitive). */
 async function copyAllFrom(
   fromDir: string,
@@ -134,8 +142,17 @@ async function copyAllFrom(
   const sources = names.map((name) => byLower.get(name.toLowerCase()))
   if (sources.some((s) => s === undefined)) return false
   await mkdir(toDir, { recursive: true })
-  for (const [i, name] of names.entries())
-    await copyFile(join(fromDir, sources[i] as string), join(toDir, name))
+  for (const [i, name] of names.entries()) {
+    try {
+      await copyFile(join(fromDir, sources[i] as string), join(toDir, name))
+    } catch (error) {
+      // The listing is only a snapshot: a quarantined or concurrently replaced file makes this
+      // source unusable, and the next source may still supply the whole set. Other fs errors
+      // (EACCES, ENOSPC, …) are real problems for the install and keep propagating.
+      if (donorEntryMissing(error)) return false
+      throw error
+    }
+  }
   return true
 }
 
