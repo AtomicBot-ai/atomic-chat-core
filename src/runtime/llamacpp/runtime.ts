@@ -208,6 +208,7 @@ export const DEVICE_PROBE_TIMEOUT_MS = 10_000
 export class LlamacppRuntime implements LocalRuntime {
   private readonly sessions = new Map<string, Session>()
   private readonly loading = new Map<string, Promise<SessionInfo>>()
+  private readonly deviceProbes = new Map<string, Promise<DeviceInfo[]>>()
   /** Loads past their GPU claim and not yet a session: they hold their cards as `loading`. */
   private readonly claimed = new Map<string, GpuOccupancy>()
   /**
@@ -1015,6 +1016,15 @@ export class LlamacppRuntime implements LocalRuntime {
   /** `llama-server --list-devices` against an installed backend. */
   async getDevices(exePath: string): Promise<DeviceInfo[]> {
     this.assertRunning()
+    let pending = this.deviceProbes.get(exePath)
+    if (!pending) {
+      pending = this.probeDevices(exePath).finally(() => this.deviceProbes.delete(exePath))
+      this.deviceProbes.set(exePath, pending)
+    }
+    return (await pending).map((device) => ({ ...device }))
+  }
+
+  private async probeDevices(exePath: string): Promise<DeviceInfo[]> {
     const spawnOne = this.options.probeDevicesWith ?? spawnManaged
     const { env, cwd } = buildProcessEnv({
       platform: this.platform,
@@ -1024,10 +1034,11 @@ export class LlamacppRuntime implements LocalRuntime {
       userEnv: {},
     })
     const proc = spawnOne({ exe: exePath, args: ['--list-devices'], env, cwd })
-    const timeout = new Promise<'timeout'>((r) =>
-      setTimeout(() => r('timeout'), DEVICE_PROBE_TIMEOUT_MS).unref()
-    )
-    const outcome = await Promise.race([proc.exited, timeout])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), DEVICE_PROBE_TIMEOUT_MS).unref()
+    })
+    const outcome = await Promise.race([proc.exited, timeout]).finally(() => clearTimeout(timer))
     if (outcome === 'timeout') {
       await proc.terminate(500)
       throw new AtomicCoreError(

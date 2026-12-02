@@ -20,7 +20,7 @@ import { ProcessJournal } from '../../lock/index.js'
 import { ModelRegistry } from '../../models/index.js'
 import { generateApiKey, hostPid, spawnManaged } from '../shared/index.js'
 import type { GpuClaim, ManagedProcess } from '../shared/index.js'
-import { LlamacppRuntime } from './runtime.js'
+import { DEVICE_PROBE_TIMEOUT_MS, LlamacppRuntime } from './runtime.js'
 import type { LlamacppRuntimeOptions, RuntimeSettings } from './runtime.js'
 import { formatExitCode } from './errors.js'
 import { classifyFailure, diagnosticTags } from '../../telemetry/index.js'
@@ -1095,6 +1095,38 @@ describe('shutdown', () => {
 })
 
 describe('getDevices', () => {
+  it('shares overlapping probes for the same binary and refreshes the next request', async () => {
+    const probe: ManagedProcess = {
+      child: new ChildProcess(),
+      pid: -1,
+      exited: Promise.resolve({ code: 0, signal: null }),
+      terminate: async () => ({ code: 0, signal: null }),
+      output: () => ({
+        stdout: 'Available devices:\n  CUDA0: Example GPU (1024 MiB, 512 MiB free)\n',
+        stderr: '',
+      }),
+      spawnFailure: () => undefined,
+    }
+    const spawn = vi.fn(() => probe)
+    const runtime = await makeRuntime({ probeDevicesWith: spawn })
+    const path = '/backend/llama-server'
+
+    const [first, second, other] = await Promise.all([
+      runtime.getDevices(path),
+      runtime.getDevices(path),
+      runtime.getDevices('/another-backend/llama-server'),
+    ])
+
+    expect(spawn).toHaveBeenCalledTimes(2)
+    const expected = [{ id: 'CUDA0', name: 'Example GPU', mem: 1024, free: 512 }]
+    expect(first).toEqual(expected)
+    expect(other).toEqual(expected)
+    first[0]!.free = 0
+    expect(second).toEqual(expected)
+    expect(await runtime.getDevices(path)).toEqual(expected)
+    expect(spawn).toHaveBeenCalledTimes(3)
+  })
+
   it.each([0, 5])('records missing-header versus process-exit evidence for exit %s', async (code) => {
     const probe: ManagedProcess = {
       child: new ChildProcess(),
@@ -1126,17 +1158,28 @@ describe('getDevices', () => {
       output: () => ({ stdout: '', stderr: '' }),
       spawnFailure: () => undefined,
     }
-    const runtime = await makeRuntime({ probeDevicesWith: () => probe })
+    const spawn = vi.fn(() => probe)
+    const runtime = await makeRuntime({ probeDevicesWith: spawn })
     vi.useFakeTimers()
     try {
-      const result = runtime.getDevices('/private/backend/llama-server').catch((e: unknown) => e)
-      await vi.advanceTimersByTimeAsync(10_000)
-      const error = await result
+      const path = '/private/backend/llama-server'
+      const devices = () => runtime.getDevices(path).catch((e: unknown) => e)
+      const result = Promise.all([devices(), devices()])
+      await vi.advanceTimersByTimeAsync(DEVICE_PROBE_TIMEOUT_MS)
+      const [error, joined] = await result
+      expect(joined).toMatchObject({ code: 'DEVICE_LIST_PARSE_FAILED' })
       const tags = diagnosticTags(error, classifyFailure(error, { component: 'http', operation: 'request' }))
       expect(tags).toMatchObject({ operation_detail: 'device_probe_timeout', failure_reason: 'timeout' })
       expect(tags.native_failure).toBeUndefined()
       expect(tags.signal).toBeUndefined()
       expect(terminate).toHaveBeenCalledWith(500)
+      expect(spawn).toHaveBeenCalledTimes(1)
+      expect(terminate).toHaveBeenCalledTimes(1)
+
+      const retry = devices()
+      await vi.advanceTimersByTimeAsync(DEVICE_PROBE_TIMEOUT_MS)
+      expect(await retry).toMatchObject({ code: 'DEVICE_LIST_PARSE_FAILED' })
+      expect(spawn).toHaveBeenCalledTimes(2)
     } finally {
       vi.useRealTimers()
     }
