@@ -95,11 +95,14 @@ export function runLiteRtHostJson<T>(
     }, timeoutMs)
     child.on('error', (error) => {
       clearTimeout(timer)
+      // The spawn `Error` carries the OS code (ENOENT, EACCES, EPERM, ...) that says why the host
+      // could not start; keep it on the cause chain so the failure is classified and reported.
       reject(
         new AtomicCoreError(
           failure.code,
           `${failure.what}: the LiteRT-LM host could not be started.`,
-          String(error)
+          String(error),
+          { cause: error }
         )
       )
     })
