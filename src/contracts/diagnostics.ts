@@ -30,7 +30,17 @@ export const FAILURE_OPERATIONS = [
   'remove',
   'tunnel',
 ] as const
-export const FAILURE_STAGES = ['validate', 'prepare', 'spawn', 'ready', 'execute', 'stop', 'persist'] as const
+export const FAILURE_STAGES = [
+  'validate',
+  'prepare',
+  'spawn',
+  'load',
+  'ready',
+  'runtime',
+  'execute',
+  'stop',
+  'persist',
+] as const
 export const FAILURE_OPERATION_DETAILS = [
   'device_probe_timeout',
   'device_probe_spawn_failed',

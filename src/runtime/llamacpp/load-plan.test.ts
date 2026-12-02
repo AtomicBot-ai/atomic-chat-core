@@ -1040,6 +1040,20 @@ describe('planLlamaLoad — the context plan as the default window', () => {
     expect(chosen.contextPlan?.maxCtx).toBe(41_216)
   })
 
+  it.each([false, true])(
+    'plans a CPU-only load from system RAM without listing GPUs (fit %s)',
+    async (fit) => {
+      const listDevices = vi.fn(async () => CUDA_12)
+      const plan = await planLlamaLoad(
+        input({ device: 'none', fit, ctx_size: 0 }),
+        onGpu(CUDA_12, { listDevices, unifiedMemory: async () => ({ totalMemoryBytes: 32 * GiB }) })
+      )
+      expect(listDevices).not.toHaveBeenCalled()
+      expect(plan.config.device).toBe('none')
+      expect(plan.contextPlan?.basis).toBe('cpu')
+    }
+  )
+
   it('keeps the previous small-Mac default when the GGUF gives no KV shape to plan with', async () => {
     const plan = await planLlamaLoad(
       input({ fit: false, ctx_size: 0 }),

@@ -88,7 +88,6 @@ describe('classifyExit / classifyProcessOutput', () => {
     expect(error.diagnostic).toEqual({
       component: 'runtime',
       operation: 'load',
-      stage: 'ready',
       exitCode: null,
       signal: 'SIGABRT',
       nativeFailure: 'assertion',

@@ -39,16 +39,18 @@ export function loadFailureStage(input: {
 const NOT_LOAD_FAILURES: ReadonlySet<string> = new Set(['MODEL_LOAD_CANCELLED', 'CORE_NOT_RUNNING'])
 
 /**
- * `error` with the diag line appended to its details (replacing an earlier one) and `engineVersion`
- * added to its telemetry diagnostic. Anything that is not an `AtomicCoreError`, a cancel and a stop
- * are returned as they are.
+ * Append or replace the diag line and carry the observed stage and engine version into telemetry.
+ * Foreign errors, cancels and stops are returned as they are.
  */
 export function withLoadFailureDiag(error: unknown, diag: LoadDiag, engineVersion?: string): unknown {
   if (!(error instanceof AtomicCoreError) || NOT_LOAD_FAILURES.has(error.code)) return error
-  const diagnostic = error.diagnostic
-    ? { ...error.diagnostic, ...(engineVersion ? { engineVersion } : {}) }
-    : engineVersion
-      ? { component: 'runtime' as const, operation: 'load' as const, engineVersion }
+  const diagnostic =
+    error.diagnostic || diag.stage || engineVersion
+      ? {
+          ...(error.diagnostic ?? { component: 'runtime' as const, operation: 'load' as const }),
+          ...(diag.stage ? { stage: diag.stage } : {}),
+          ...(engineVersion ? { engineVersion } : {}),
+        }
       : undefined
   const wrapped = new AtomicCoreError(error.code, error.message, withLoadDiag(error.details, diag), {
     ...(diagnostic ? { diagnostic } : {}),

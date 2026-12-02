@@ -63,7 +63,11 @@ describe('the diag line of a failed attempt', () => {
     expect(wrapped.details?.split('\n').at(-1)).toBe(
       'atomic-core-diag {"exit_code":"0x1","stage":"load","backend":"win-cuda-13.3-x64","build":"b12019"}'
     )
-    expect(wrapped.diagnostic).toMatchObject({ exitCode: 1, engineVersion: 'b12019/win-cuda-13.3-x64' })
+    expect(wrapped.diagnostic).toMatchObject({
+      exitCode: 1,
+      stage: 'load',
+      engineVersion: 'b12019/win-cuda-13.3-x64',
+    })
     expect(wrapped.stack).toBe(error.stack)
   })
 
@@ -93,11 +97,16 @@ describe('the diag line of a failed attempt', () => {
     expect(wrapped.diagnostic).toEqual({
       component: 'runtime',
       operation: 'load',
+      stage: 'spawn',
       engineVersion: 'b1/win-cpu-x64',
     })
     expect(wrapped.cause).toBe(foreign)
     expect(wrapped.details).toBe('spawn ENOENT\natomic-core-diag {"stage":"spawn"}')
-    expect((withLoadFailureDiag(bare, { stage: 'spawn' }) as AtomicCoreError).diagnostic).toBeUndefined()
+    expect((withLoadFailureDiag(bare, { stage: 'spawn' }) as AtomicCoreError).diagnostic).toEqual({
+      component: 'runtime',
+      operation: 'load',
+      stage: 'spawn',
+    })
   })
 })
 

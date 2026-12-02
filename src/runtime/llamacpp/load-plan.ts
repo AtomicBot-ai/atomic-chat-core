@@ -266,10 +266,12 @@ export async function planLlamaLoad(input: LoadPlanInput, deps: LoadPlanDeps): P
   version = ready.version
   backend = ready.backend
   const exePath = ready.exePath
-  // One `--list-devices` per executable and plan: the device check below and fit's Metal margin
-  // read the same list.
-  if (deps.listDevices) {
-    const listDevices = deps.listDevices
+  const { listDevices, ...depsWithoutDeviceProbe } = deps
+  if (cfg.device === 'none') {
+    // llama.cpp will use the CPU regardless of the GPUs this executable can enumerate.
+    deps = depsWithoutDeviceProbe
+  } else if (listDevices) {
+    // Device validation and context sizing share one snapshot per executable and plan.
     const lists = new Map<string, Promise<DeviceInfo[]>>()
     deps = {
       ...deps,
