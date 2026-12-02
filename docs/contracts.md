@@ -126,6 +126,11 @@ record in this repo's own `docs/decisions/`; the decision it made is narrowed to
 only by this repo's own ADR
 2026-09-28-managed-runtime-shared-root-only-no-per-scope-artifact-store).
 `ATOMIC_CORE_MANAGED_ROOT` overrides the root for tests.
+Replacing a llama.cpp pack may temporarily hold the previous pack under
+`<data>/<provider>/backends/<version>/.previous/<backend>/`. This path is outside installed pack
+discovery. The installer restores it if moving a replacement fails. A later install of the same pack
+can recover it if the restore was blocked or interrupted. Removing a pack also removes its saved copy.
+
 Per scope, `<data>/atomic-core/managed-runtimes/executions/` (task 2.10): the execution journal of the
 model containers this core instance created, one file per container id, reconciled at startup before
 the first load is served (ADR 2026-09-28-managed-runtime-orphans-are-any-instance-id-but-our-own).

@@ -1495,7 +1495,8 @@ describe('the diag line of a failed load', () => {
       backend: 'macos-arm64',
       build: 'b6325',
     })
-    expect((error as AtomicCoreError).diagnostic).toMatchObject({ engineVersion: 'b6325/macos-arm64' })
+    const tags = diagnosticTags(error, classifyFailure(error, { component: 'runtime', operation: 'load' }))
+    expect(tags).toMatchObject({ engine_version: 'b6325', failure_stage: 'load', exit_code: 1 })
   })
 
   it('says a process that never started stopped at spawn with an empty stderr', async () => {
@@ -1529,6 +1530,8 @@ describe('the diag line of a failed load', () => {
       build: 'b6325',
       empty_stderr: true,
     })
+    const tags = diagnosticTags(error, classifyFailure(error, { component: 'runtime', operation: 'load' }))
+    expect(tags).toMatchObject({ failure_stage: 'spawn', exit_code: 3 })
   })
 
   it('says a backend that loaded its weights and then hung stopped at ready', async () => {
@@ -1543,6 +1546,8 @@ describe('the diag line of a failed load', () => {
     const error = await runtime.load('stuck').catch((e: unknown) => e)
     expect(error).toMatchObject({ code: 'MODEL_LOAD_TIMED_OUT' })
     expect(diagOf(error)).toEqual({ stage: 'ready', backend: 'macos-arm64', build: 'b6325' })
+    const tags = diagnosticTags(error, classifyFailure(error, { component: 'runtime', operation: 'load' }))
+    expect(tags.failure_stage).toBe('ready')
   })
 })
 

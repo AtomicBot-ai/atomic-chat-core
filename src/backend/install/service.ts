@@ -16,17 +16,14 @@ import { withLoadDiag } from '../../contracts/index.js'
  * bar stuck at whatever it last saw. So the caller names the task and everything — the archive, the
  * CUDA runtime that some Windows backends need alongside it — reports under that one name.
  *
- * *A failed install leaves nothing installed.* An extracted-but-incomplete pack is worse than no
- * pack: `selectInstalledBackend` would find it, the runtime would spawn from it, and the failure
- * would surface as a model that will not load rather than as a download that did not finish. The
- * install therefore extracts into a temporary directory and moves it into place only once every
- * part has arrived.
+ * *A failed install leaves no partial pack.* The install extracts into a temporary directory and
+ * moves it into place once every part has arrived. A previous pack survives a failed replacement.
  */
 
-import { chmod, mkdir, readdir, rename, rm } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { AtomicCoreError } from '../../contracts/index.js'
 import { samePath } from '../../diffusion/containment.js'
 import type { LocalProviderId } from '../../contracts/index.js'
@@ -133,6 +130,21 @@ export async function moveWithRetry(
         value: Object.freeze(diagnostic),
       }
     )
+  }
+}
+
+function previousPackDir(target: string): string {
+  // The extra directory level keeps recovery files out of the installed-pack scan.
+  return join(dirname(target), '.previous', basename(target))
+}
+
+async function pathPresent(path: string): Promise<boolean> {
+  try {
+    await lstat(path)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false
+    throw error
   }
 }
 
@@ -647,18 +659,31 @@ export class BackendService {
       if (problem) throw new Error(problem)
     }
     const target = getBackendDir(this.deps.layout.provider(this.deps.provider), backend, version)
+    const previous = previousPackDir(target)
+    const platform = this.deps.platform ?? process.platform
+    const retry = this.deps.moveRetry ?? {}
+    const restore = () =>
+      moveWithRetry(
+        async () => {
+          if (!(await pathPresent(target)) && (await pathPresent(previous))) await rename(previous, target)
+        },
+        `Could not restore the previous ${version}/${backend} backend from ${previous}`,
+        platform,
+        retry
+      )
+    await restore()
     if (!options.force && (await this.isInstalled(version, backend))) {
       await this.repairRocmRuntime(version, backend, options)
       return { version, backend, installed: false, path: target }
     }
-    // The final swap deletes the destination pack unconditionally. A session running from it holds
-    // the old files (EPERM on Windows, `disk_file_locked` after the retry ladder) and loses them on
-    // the rename elsewhere — the same refusal `remove()` gives, asked before anything is downloaded.
-    if (await this.inUse(version, backend))
-      throw new AtomicCoreError(
-        'BACKEND_IN_USE',
-        'Unload the model running from this build before installing it again.'
-      )
+    const assertPackIdle = async () => {
+      if (await this.inUse(version, backend))
+        throw new AtomicCoreError(
+          'BACKEND_IN_USE',
+          'Unload the model running from this build before installing it again.'
+        )
+    }
+    await assertPackIdle()
 
     // Staging directory beside the target, so the move at the end is a rename on the same volume
     // rather than a copy across one.
@@ -669,9 +694,6 @@ export class BackendService {
         : this.deps.provider === 'atomic-prism'
           ? await this.prismDownloads(version, backend, staging, options)
           : await this.upstreamDownloads(version, backend, staging, options)
-    const platform = this.deps.platform ?? process.platform
-
-    const retry = this.deps.moveRetry ?? {}
     await rm(staging, { recursive: true, force: true })
     await mkdir(staging, { recursive: true })
     try {
@@ -802,16 +824,32 @@ export class BackendService {
         )(staging, version, backend)
       }
 
-      await moveWithRetry(
-        async () => {
-          await rm(target, { recursive: true, force: true })
-          await mkdir(join(target, '..'), { recursive: true })
-          await rename(staging, target)
-        },
-        `Could not move the new ${version}/${backend} backend into place`,
-        platform,
-        retry
-      )
+      await this.host.exclusive(async () => {
+        // A load may have acquired this pack while the replacement was downloading.
+        await assertPackIdle()
+        const what = `Could not move the new ${version}/${backend} backend into place`
+        await moveWithRetry(
+          async () => {
+            if (!(await pathPresent(target))) return
+            await mkdir(dirname(previous), { recursive: true })
+            await rm(previous, { recursive: true, force: true })
+            await rename(target, previous)
+          },
+          what,
+          platform,
+          retry
+        )
+        try {
+          await moveWithRetry(() => rename(staging, target), what, platform, retry)
+        } catch (error) {
+          await restore().catch((rollback: unknown) => this.deps.log?.(String(rollback)))
+          throw error
+        }
+        await retryTransientFs(() => rm(previous, { recursive: true, force: true }), {
+          ...retry,
+          platform,
+        }).catch((cleanup: unknown) => this.deps.log?.(`could not remove ${previous}: ${String(cleanup)}`))
+      })
     } catch (e) {
       this.deps.onFailure?.(e, { component: 'backend', operation: 'install' })
       // Nothing half-installed survives: a partial pack would be picked up by backend selection and
@@ -997,15 +1035,19 @@ export class BackendService {
           pack.backend,
           pack.version
         )
-        const existed = await this.isInstalled(pack.version, pack.backend)
+        const previous = previousPackDir(target)
+        const existed = (await this.isInstalled(pack.version, pack.backend)) || (await pathPresent(previous))
         // The pack was running until a moment ago: Windows still holds its `llama-server.exe`, the
         // freshly written DLLs a scanner is reading, or the directory the indexer is walking. Wait
         // that out exactly as the install's moves do; a hold that outlasts the ladder is rethrown
         // unchanged, so the same `disk_file_locked` report the app already renders stays possible.
-        await retryTransientFs(() => rm(target, { recursive: true, force: true }), {
-          ...(this.deps.moveRetry ?? {}),
-          platform,
-        })
+        await retryTransientFs(
+          async () => {
+            await rm(previous, { recursive: true, force: true })
+            await rm(target, { recursive: true, force: true })
+          },
+          { ...(this.deps.moveRetry ?? {}), platform }
+        )
         if (existed) this.deps.onChanged?.('uninstall')
         return existed
       })

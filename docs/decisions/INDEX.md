@@ -11,6 +11,12 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-02** — [Skip GPU enumeration when llama.cpp is configured for CPU only](2026-12-02-skip-device-probe-for-cpu-only-loads.md)
+
+- **2026-12-02** — [Report the observed llama.cpp load stage](2026-12-02-report-observed-llamacpp-load-stage.md)
+
+- **2026-12-02** — [Keep the previous llama.cpp pack until its replacement is in place](2026-12-02-keep-backend-during-replacement.md)
+
 - **2026-12-02** — [Skip vanished packs during backend selection](2026-12-02-skip-vanished-backend-packs.md)
 
 - **2026-12-02** — [Share overlapping llama.cpp device probes](2026-12-02-share-overlapping-device-probes.md)

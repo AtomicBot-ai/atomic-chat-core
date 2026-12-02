@@ -271,7 +271,6 @@ export function classifyProcessOutput(
     diagnostic: {
       component: 'runtime',
       operation: 'load',
-      stage: 'ready',
       exitCode: exit.code,
       signal: exit.signal,
       ...(selected.code === 'LLAMA_CPP_PROCESS_ERROR' && /GGML_ASSERT/.test(stderr + stdout)
