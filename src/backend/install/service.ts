@@ -851,7 +851,8 @@ export class BackendService {
         }).catch((cleanup: unknown) => this.deps.log?.(`could not remove ${previous}: ${String(cleanup)}`))
       })
     } catch (e) {
-      this.deps.onFailure?.(e, { component: 'backend', operation: 'install' })
+      if (!(e instanceof Error && e.message === DOWNLOAD_CANCELLED))
+        this.deps.onFailure?.(e, { component: 'backend', operation: 'install' })
       // Nothing half-installed survives: a partial pack would be picked up by backend selection and
       // would fail later as a model that will not load. A staging directory Windows still holds is
       // left to the next install (which clears it first) rather than hiding why this one failed.

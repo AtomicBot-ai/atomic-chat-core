@@ -89,6 +89,34 @@ describe('listInstalled', () => {
 })
 
 describe('install', () => {
+  it.each([
+    ['a cancelled download', new Error(DOWNLOAD_CANCELLED), false],
+    ['a full disk', Object.assign(new Error('No space left on device'), { code: 'ENOSPC' }), true],
+  ] as const)(
+    'reports only failures while handling %s during installation',
+    async (_label, error, report) => {
+      const downloader = fakeDownloader()
+      downloader.download.mockRejectedValueOnce(error)
+      const onFailure = vi.fn()
+      const backend = new BackendService({
+        layout: data.layout,
+        provider: 'llamacpp-upstream',
+        platform: 'darwin',
+        downloader: downloader as never,
+        readManifest: async () => MANIFEST,
+        now: () => 1,
+        onFailure,
+      })
+
+      await expect(backend.install('b6325', 'macos-arm64', { taskId: 'install' })).rejects.toBe(error)
+      expect(downloader.download).toHaveBeenCalledTimes(1)
+      expect(onFailure.mock.calls).toEqual(
+        report ? [[error, { component: 'backend', operation: 'install' }]] : []
+      )
+      expect(await readdir(join(data.layout.provider('llamacpp-upstream').backendsDir, 'b6325'))).toEqual([])
+    }
+  )
+
   it.skipIf(process.platform === 'win32')(
     'checks the staged Linux HIP plugin before replacing an installed pack',
     async () => {
