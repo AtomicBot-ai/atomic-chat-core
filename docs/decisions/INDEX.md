@@ -308,3 +308,4 @@ add a new one that says which record it supersedes.
 - [Refuse an unknown backend provider at the control route](2026-11-26-unknown-backend-provider-is-refused.md)
 - [Refuse a missing drafter model file as MODEL_FILE_NOT_FOUND](2026-11-27-drafter-requests-refuse-a-missing-model-file.md)
 - [Let a vanished donor DLL fall through to the next CUDA runtime source](2026-11-29-a-vanished-donor-dll-falls-through-to-the-next-cuda-runtime-source.md)
+- [2026-12-02 — Preserve the spawn error cause on LiteRT-LM host probe failures](2026-12-02-preserve-host-spawn-cause-on-litert-lm-probe-errors.md)
