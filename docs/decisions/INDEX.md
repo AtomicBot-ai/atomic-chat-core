@@ -299,3 +299,13 @@ add a new one that says which record it supersedes.
 - [2026-11-23 — Default every engine to the largest window that fits](2026-11-23-default-every-engine-to-the-largest-window-that-fits.md)
 - [2026-12-01 — Import local LoRA weights into Core storage](2026-12-01-import-local-lora-weights.md)
 - [2026-12-01 — Compare sd.cpp memory refusals on one Mac](2026-12-01-compare-sdcpp-memory-on-one-mac.md)
+- [Resolve a minor-less family id when an engine update targets only a variant](2026-11-20-engine-update-resolves-family-backend-ids.md)
+- [Code Strata process-journal root failures as IO errors](2026-11-20-code-strata-journal-root-failures.md)
+- [Preserve the filesystem cause on settings write IO_ERRORs](2026-11-21-preserve-filesystem-cause-on-settings-write-errors.md)
+- [Refuse a duplicate direct backend install](2026-11-22-refuse-a-duplicate-direct-backend-install.md)
+- **2026-11-22** — [Preserve the launch-check failure on refused backend installs](2026-11-22-preserve-launch-check-cause-on-backend-install-errors.md) — a refused install's wrapper keeps the check's error as its `cause`, so `backend install` is no longer reported as `unknown`.
+- [Spawn refusals are reported as core errors](2026-11-25-spawn-refusals-are-reported-as-core-errors.md)
+- [Refuse an unknown backend provider at the control route](2026-11-26-unknown-backend-provider-is-refused.md)
+- [Refuse a missing drafter model file as MODEL_FILE_NOT_FOUND](2026-11-27-drafter-requests-refuse-a-missing-model-file.md)
+- [Let a vanished donor DLL fall through to the next CUDA runtime source](2026-11-29-a-vanished-donor-dll-falls-through-to-the-next-cuda-runtime-source.md)
+- [2026-12-02 — Preserve the spawn error cause on LiteRT-LM host probe failures](2026-12-02-preserve-host-spawn-cause-on-litert-lm-probe-errors.md)
