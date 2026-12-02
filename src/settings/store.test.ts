@@ -29,15 +29,15 @@ class FakeFs implements SettingsFs {
   private enoent(path: string) {
     return Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
   }
-  async readFile(path: string): Promise<string> {
+  async readFile(path: string): Promise<Buffer> {
     this.ops.push(`read ${path}`)
     const text = this.files.get(path)
     if (text === undefined) throw this.enoent(path)
-    return text
+    return Buffer.from(text)
   }
-  async writeFile(path: string, data: string, options?: { mode?: number }): Promise<void> {
+  async writeFile(path: string, data: string | Buffer, options?: { mode?: number }): Promise<void> {
     this.ops.push(`write ${path} mode=${options?.mode?.toString(8) ?? '-'}`)
-    this.files.set(path, data)
+    this.files.set(path, data.toString())
   }
   async rename(from: string, to: string): Promise<void> {
     this.ops.push(`rename ${from} -> ${to}`)
@@ -199,7 +199,8 @@ describe('SettingsStore.open', () => {
     const { store } = await openFresh(fs)
     expect(store.revision).toBe(3)
     expect(store.get('mlx')['timeout']).toBe(42)
-    expect(fs.ops.filter((op) => op.startsWith('write'))).toEqual([])
+    expect(fs.files.get(PATH)).toBe(prefix + json)
+    expect(fs.ops).not.toContain(`write ${PATH}.tmp mode=600`)
   })
 
   it('canonicalizes hand-edited string values on read', async () => {
@@ -221,6 +222,66 @@ describe('SettingsStore.open', () => {
     fs.files.set(PATH, JSON.stringify({ version: 99 }))
     await expect(openFresh(fs)).rejects.toThrow(/newer than this core supports/)
     expect(fs.files.get(PATH)).toBe(JSON.stringify({ version: 99 }))
+  })
+
+  it('restores the latest committed settings and preserves a damaged primary', async () => {
+    const fs = new FakeFs()
+    const options = { fs, ownerScope: 'app' as const }
+    const store = await SettingsStore.open(PATH, options)
+    await store.update('llamacpp-upstream', { parallel: 8 })
+    const committed = fs.files.get(PATH)
+    expect(fs.files.get(`${PATH}.bak`)).toBe(committed)
+    fs.files.set(PATH, '{"truncated":')
+
+    const restored = await SettingsStore.open(PATH, options)
+
+    expect(restored.revision).toBe(1)
+    expect(restored.get('llamacpp-upstream')['parallel']).toBe(8)
+    expect(fs.files.get(PATH)).toBe(committed)
+    const archive = [...fs.files.keys()].find((key) => key.startsWith(`${PATH}.corrupt-`))!
+    expect(fs.files.get(archive)).toBe('{"truncated":')
+    expect(fs.ops).toContain(`write ${archive} mode=600`)
+  })
+
+  it('seeds a backup when opening valid settings created before backup support', async () => {
+    const { fs } = await openFresh()
+    fs.files.delete(`${PATH}.bak`)
+    await openFresh(fs)
+    expect(fs.files.get(`${PATH}.bak`)).toBe(fs.files.get(PATH))
+  })
+
+  it.each([{ owner_scope: 'cli' }, { version: 99 }, { revision: -1 }])(
+    'leaves damaged settings and an incompatible backup intact (%o)',
+    async (overrides) => {
+      const fs = new FakeFs()
+      const options = { fs, ownerScope: 'app' as const }
+      const store = await SettingsStore.open(PATH, options)
+      const backup = JSON.stringify({ ...store.snapshot(), ...overrides })
+      fs.files.set(`${PATH}.bak`, backup)
+      fs.files.set(PATH, '{"truncated":')
+      fs.ops.length = 0
+
+      await expect(SettingsStore.open(PATH, options)).rejects.toMatchObject({ code: 'IO_ERROR' })
+      expect(fs.files.get(PATH)).toBe('{"truncated":')
+      expect(fs.files.get(`${PATH}.bak`)).toBe(backup)
+      expect(fs.ops.some((op) => op.startsWith('write') || op.startsWith('rename'))).toBe(false)
+    }
+  )
+
+  it('keeps damaged settings in place if they cannot be archived', async () => {
+    const { fs } = await openFresh()
+    const backup = fs.files.get(`${PATH}.bak`)
+    fs.files.set(PATH, '{"truncated":')
+    fs.writeFile = async () => {
+      throw Object.assign(new Error('archive denied'), { code: 'EACCES' })
+    }
+
+    await expect(openFresh(fs)).rejects.toMatchObject({
+      code: 'IO_ERROR',
+      message: expect.stringContaining('Could not preserve damaged settings'),
+    })
+    expect(fs.files.get(PATH)).toBe('{"truncated":')
+    expect(fs.files.get(`${PATH}.bak`)).toBe(backup)
   })
 
   it('surfaces stat/read failures other than ENOENT as IO_ERROR', async () => {
@@ -305,6 +366,8 @@ describe('SettingsStore.update', () => {
       'mkdir /data/atomic-core',
       `write ${PATH}.tmp mode=600`,
       `rename ${PATH}.tmp -> ${PATH}`,
+      `write ${PATH}.bak.tmp mode=600`,
+      `rename ${PATH}.bak.tmp -> ${PATH}.bak`,
     ])
     expect(fs.files.has(`${PATH}.tmp`)).toBe(false)
   })
@@ -317,8 +380,24 @@ describe('SettingsStore.update', () => {
     expect(store.revision).toBe(0)
     expect(store.get('llamacpp')['mlock']).toBe(false)
     expect(fs.files.get(PATH)).toBe(disk)
+    expect(fs.files.get(`${PATH}.bak`)).toBe(disk)
     fs.failRename = false
     await expect(store.update('llamacpp', { mlock: true })).resolves.toMatchObject({ revision: 1 })
+  })
+
+  it('keeps a successful primary write when replacing the backup fails', async () => {
+    const { fs, store } = await openFresh()
+    const backup = fs.files.get(`${PATH}.bak`)
+    const rename = fs.rename.bind(fs)
+    fs.rename = async (from, to) => {
+      if (to === `${PATH}.bak`) throw new Error('Cannot replace backup')
+      await rename(from, to)
+    }
+
+    await expect(store.update('llamacpp', { mlock: true })).resolves.toMatchObject({ revision: 1 })
+    expect(store.get('llamacpp')['mlock']).toBe(true)
+    expect(onDisk(fs)['revision']).toBe(1)
+    expect(fs.files.get(`${PATH}.bak`)).toBe(backup)
   })
 
   it('serialises concurrent updates so both land with distinct revisions', async () => {
