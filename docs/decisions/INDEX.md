@@ -11,6 +11,10 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-02** — [Keep cancelled backend installs out of failure reports](2026-12-02-cancelled-backend-install-reports.md)
+
+- **2026-12-02** — [Report partial download size mismatches as disk I/O](2026-12-02-report-partial-download-size-mismatches.md)
+
 - **2026-12-02** — [Retry engine build directory moves on Windows](2026-12-02-retry-engine-build-directory-moves-on-windows.md)
 
 - **2026-12-02** — [Skip GPU enumeration when llama.cpp is configured for CPU only](2026-12-02-skip-device-probe-for-cpu-only-loads.md)

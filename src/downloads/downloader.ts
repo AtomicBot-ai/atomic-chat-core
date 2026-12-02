@@ -21,7 +21,7 @@ import type { FailureObserver, FailureDiagnostic } from '../contracts/index.js'
 import { createWriteStream } from 'node:fs'
 import { mkdir, readFile, realpath, rename, rm, rmdir, stat, statfs, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import type { CoreEvents, DownloadProgress, DownloadStage } from '../contracts/index.js'
+import type { CoreEvents, DiskErrorTag, DownloadProgress, DownloadStage } from '../contracts/index.js'
 import {
   checkFreeSpace,
   checkPathWithinLimit,
@@ -237,11 +237,15 @@ function preflightFailure(message: string, reason: NonNullable<FailureDiagnostic
  * of `unknown`. `classifyFailure` skips the chain for an unknown code unless a diagnostic says so.
  */
 function diskFailure(error: unknown): Error {
-  return Object.defineProperty(new Error(diskErrToString(error), { cause: error }), 'diagnostic', {
+  return withDiskDiagnostic(new Error(diskErrToString(error), { cause: error }), classifyIoError(error))
+}
+
+function withDiskDiagnostic(error: Error, reason: DiskErrorTag): Error {
+  return Object.defineProperty(error, 'diagnostic', {
     value: {
       component: 'downloads',
       operation: 'download',
-      reason: classifyIoError(error),
+      reason,
       category: 'operational',
     } satisfies FailureDiagnostic,
   })
@@ -709,8 +713,11 @@ export class Downloader {
           })
         ).size
         if (durable !== totalTransferred) {
-          throw new Error(
-            `Partial download size mismatch for '${item.url}': tracked ${totalTransferred} bytes but persisted ${durable} bytes`
+          throw withDiskDiagnostic(
+            new Error(
+              `Partial download size mismatch for '${item.url}': tracked ${totalTransferred} bytes but persisted ${durable} bytes`
+            ),
+            'disk_io'
           )
         }
         for (;;) {
