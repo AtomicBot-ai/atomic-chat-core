@@ -420,6 +420,7 @@ export class EngineBuildsService {
           }
         : {}),
       dataFolder: this.deps.dataFolder,
+      platform: this.deps.platform,
       target: dir,
       archives: archives as BuildArchive[],
       taskId: request.task_id,

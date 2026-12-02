@@ -14,7 +14,7 @@ import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { AtomicCoreError } from '../contracts/index.js'
 import type { ProxyConfig } from '../contracts/index.js'
-import { DOWNLOAD_CANCELLED, extractArchive, formatBytes } from '../downloads/index.js'
+import { DOWNLOAD_CANCELLED, extractArchive, formatBytes, retryTransientFs } from '../downloads/index.js'
 import type { Downloader } from '../downloads/index.js'
 import { HASH_MISMATCH_MESSAGE, VALIDATION_CANCELLED_MESSAGE } from '../downloads/index.js'
 
@@ -32,6 +32,7 @@ export interface BuildArchive {
 
 export interface StagedInstall {
   dataFolder: string
+  platform?: NodeJS.Platform
   /** `<root>/<tag>/<backend_id>`. */
   target: string
   /** The build first, companions after; all unpack into the same directory. */
@@ -108,7 +109,7 @@ export async function installStaged(plan: StagedInstall): Promise<{ replaced: bo
     await plan.verify(staging)
     await plan.record(staging)
 
-    const swap = () => swapInto(staging, plan.target, `${plan.target}.retired-${stamp}`, plan.activate)
+    const swap = () => swapInto(staging, `${plan.target}.retired-${stamp}`, plan)
     return { replaced: await (plan.commit ? plan.commit(swap) : swap()) }
   } catch (error) {
     await cleanup()
@@ -123,33 +124,34 @@ export async function installStaged(plan: StagedInstall): Promise<{ replaced: bo
 
 /**
  * Put `staging` at `target`; a tree already there (a forced reinstall) goes to `retired` first and
- * is deleted after, or put back when the new one cannot take its place — the installed build is
- * never lost to a failed swap. `true` when a tree was replaced.
+ * is deleted after activation or moved back when the new one cannot take its place. `true` when
+ * a tree was replaced.
  */
 async function swapInto(
   staging: string,
-  target: string,
   retired: string,
-  activate?: (replaced: boolean) => Promise<void>
+  { target, platform, activate }: StagedInstall
 ): Promise<boolean> {
+  const retry = platform ? { platform } : undefined
+  const move = (from: string, to: string) => retryTransientFs(() => rename(from, to), retry)
   await mkdir(dirname(target), { recursive: true })
   const existed = await stat(target).then(
     () => true,
     () => false
   )
   // Not caught: a tree that is there but cannot be moved aside fails the install as it is.
-  if (existed) await rename(target, retired)
+  if (existed) await move(target, retired)
   try {
-    await rename(staging, target)
+    await move(staging, target)
   } catch (error) {
-    if (existed) await rename(retired, target).catch(() => {})
+    if (existed) await move(retired, target).catch(() => {})
     throw error
   }
   try {
     await activate?.(existed)
   } catch (error) {
-    await rename(target, staging)
-    if (existed) await rename(retired, target)
+    await move(target, staging)
+    if (existed) await move(retired, target)
     throw error
   }
   // A session may still hold files of the old tree open (Windows refuses the delete); the next
