@@ -13,7 +13,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')
-async function tree() {
+async function tree(extraFiles: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'atomic-strata-install-'))
   dirs.push(root)
   const release = parseStrataManifest(fixture, '0.23.6').releases[0]!
@@ -41,6 +41,11 @@ async function tree() {
       bundle.files.push({ path, size: 12, sha256: hash('fake compute'), executable: true })
     }
   }
+  for (const [path, content] of Object.entries(extraFiles)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true })
+    await writeFile(join(dir, path), content)
+    bundle.files.push({ path, size: Buffer.byteLength(content), sha256: hash(content), executable: false })
+  }
   const body = JSON.stringify(bundle)
   variant.bundle.bundle_manifest_sha256 = hash(body)
   await writeFile(join(dir, 'bundle.json'), body)
@@ -67,6 +72,59 @@ it.each(['payload', 'inventory', 'extra-file'])('refuses changed %s', async (mod
   if (mode === 'inventory') await writeFile(join(t.dir, 'bundle.json'), '{}')
   if (mode === 'extra-file') await writeFile(join(t.dir, 'poison.py'), 'execute me')
   await expect(verifyStrataBundle(t.dir, t.release, t.variant)).rejects.toThrow()
+})
+
+const source = 'control/python/Lib/_compression.py'
+const cache = 'control/python/Lib/__pycache__/_compression.cpython-312.pyc'
+const optimized = cache.replace('.pyc', '.opt-1.pyc')
+
+it('discards changed and newly generated caches and can reverify the repaired installation offline', async () => {
+  const t = await tree({ [source]: 'source', [cache]: 'pinned' })
+  const verify = (installed: boolean) => verifyStrataBundle(t.dir, t.release, t.variant, installed)
+  await verify(false)
+  await verify(true)
+  expect(await readFile(join(t.dir, cache), 'utf8')).toBe('pinned')
+  await writeFile(join(t.dir, optimized), 'generated')
+  await expect(verify(false)).rejects.toThrow('unlisted file')
+  await writeFile(join(t.dir, cache), 'edited')
+  await expect(verify(false)).rejects.toThrow('payload hash/size')
+  await verify(true)
+  for (const path of [cache, optimized])
+    await expect(readFile(join(t.dir, path))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(join(t.dir, source), 'utf8')).toBe('source')
+  await verify(true)
+  await expect(verify(false)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('requires valid source before deleting a stale cache', async () => {
+  const t = await tree({ [cache]: 'cache', [source]: 'source' })
+  await writeFile(join(t.dir, cache), 'edited')
+  await writeFile(join(t.dir, source), 'edited')
+  await expect(verifyStrataBundle(t.dir, t.release, t.variant, true)).rejects.toThrow(
+    'payload hash/size ' + source
+  )
+  expect(await readFile(join(t.dir, cache), 'utf8')).toBe('edited')
+})
+
+it('rejects a cache symlink even with a verified source', async () => {
+  const t = await tree({ [source]: 'source', [cache]: 'pinned' })
+  await symlink(join(t.dir, source), join(t.dir, optimized))
+  await expect(verifyStrataBundle(t.dir, t.release, t.variant, true)).rejects.toThrow('unlisted file')
+  expect(await readFile(join(t.dir, source), 'utf8')).toBe('source')
+})
+
+it('keeps strict checks for bytecode without an inventoried source and unrelated files in __pycache__', async () => {
+  const t = await tree({ [cache]: 'pinned' })
+  const verify = () => verifyStrataBundle(t.dir, t.release, t.variant, true)
+  await writeFile(join(t.dir, cache), 'edited')
+  await expect(verify()).rejects.toThrow('payload hash/size')
+  await writeFile(join(t.dir, cache), 'pinned')
+  await writeFile(join(t.dir, optimized), 'extra')
+  await expect(verify()).rejects.toThrow('unlisted file ' + optimized)
+  await rm(join(t.dir, optimized))
+  const other = join(dirname(cache), 'extra.py')
+  await writeFile(join(t.dir, other), 'extra')
+  await expect(verify()).rejects.toThrow('unlisted file')
 })
 it('preflights declared unpacked bytes rather than assuming a threefold compression ratio', async () => {
   const t = await tree()
