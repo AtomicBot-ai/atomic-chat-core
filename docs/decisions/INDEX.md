@@ -11,6 +11,8 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-02** — [Skip vanished packs during backend selection](2026-12-02-skip-vanished-backend-packs.md)
+
 - **2026-12-02** — [Share overlapping llama.cpp device probes](2026-12-02-share-overlapping-device-probes.md)
 
 - **2026-12-02** — [Restore damaged settings from a local backup](2026-12-02-restore-damaged-settings-from-a-local-backup.md)

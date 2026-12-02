@@ -117,21 +117,27 @@ export async function selectInstalledBackend(
   const installed = await scanInstalledBackends(layout, provider)
   if (installed.length === 0) return discoverBackendBinary(layout, provider)
   const { compatible, gpus } = await compatibleBackends(installed, provider, hardware, hostArch, probeRocm)
-  // A pack that failed on this machine is passed over while another compatible one is installed.
   const isBad = await badBackendFilter(layout, provider, hardware)
-  const usable = compatible.filter((pack) => !isBad(pack.backend, pack.version))
-  const pool = usable.length > 0 ? usable : compatible
-  if (pool.length === 0) return undefined
-  const selected =
+  const best =
     provider === 'llamacpp'
-      ? determineBestTurboquantBackend(pool, gpus)
+      ? determineBestTurboquantBackend
       : provider === 'atomic-prism'
-        ? determineBestPrismBackend(pool, gpus)
-        : determineBestBackend(pool, gpus)
-  const [version, backend] = selected.split('/')
-  if (!version || !backend) return undefined
-  const path = await resolveBackendExe(layout, provider, version, backend)
-  return path ? { path, version_backend: selected, version, backend } : undefined
+        ? determineBestPrismBackend
+        : determineBestBackend
+  while (compatible.length > 0) {
+    // Defer previously failed packs while a compatible alternative is still available.
+    const usable = compatible.filter((pack) => !isBad(pack.backend, pack.version))
+    const selected = best(usable.length > 0 ? usable : compatible, gpus)
+    const index = compatible.findIndex((pack) => `${pack.version}/${pack.backend}` === selected)
+    const pack = compatible[index]
+    if (!pack) return undefined
+    const { version, backend } = pack
+    const path = await resolveBackendExe(layout, provider, version, backend)
+    if (path) return { path, version_backend: selected, version, backend }
+    // A pack can disappear while hardware detection is running after the directory scan.
+    compatible.splice(index, 1)
+  }
+  return undefined
 }
 
 /** The installed packs this host's hardware may run, by the provider's own matrix and ids. */

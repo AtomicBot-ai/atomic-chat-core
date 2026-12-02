@@ -40,6 +40,32 @@ describe('platformArch', () => {
   })
 })
 
+it('tries another compatible backend when the selected binary disappears after scanning', async () => {
+  const data = await makeTmpDataFolder('atomic-vanished-backend-')
+  try {
+    const provider = 'llamacpp-upstream'
+    const backend = 'win-cpu-x64'
+    const alternate = await data.writeBackend(provider, 'b7000', backend)
+    const vanished = await data.writeBackend(provider, 'b7001', backend)
+    const hardware = facts({ osType: 'windows', cpuExtensions: ['avx2'] })
+    const changingHardware: HardwareFactsSource = {
+      facts: async () => {
+        await rm(vanished, { force: true })
+        return hardware.facts()
+      },
+    }
+
+    await expect(selectInstalledBackend(data.layout, provider, hardware, 'x64')).resolves.toMatchObject({
+      version: 'b7001',
+    })
+    await expect(
+      ensureBackend(data.layout, provider, backend, 'b6999', changingHardware, 'x64')
+    ).resolves.toEqual({ version: 'b7000', backend, exePath: alternate })
+  } finally {
+    await data.cleanup()
+  }
+})
+
 // The scanner looks for `llama-server.exe` on Windows, and the fake pack is a shell script.
 describe.skipIf(!CAN_INSTALL_FAKE_BACKEND)('runtime backend selection', () => {
   it('uses injected GPU facts instead of installed-directory order', async () => {
