@@ -314,15 +314,27 @@ describe('pullImageWithCurl (inside a WSL guest, design D4 of add-tensorrt-llm-w
           return { code: 0, stdout: text, stderr: '' }
         },
       })
-    ).rejects.toMatchObject({ code: 'IO_ERROR', details: 'manifest unknown' })
+    ).rejects.toMatchObject({
+      code: 'IO_ERROR',
+      details: 'manifest unknown',
+      diagnostic: { operation: 'download', operationDetail: 'docker_pull_daemon_rejected' },
+    })
   })
 
-  it('fails when curl itself failed, with what it said', async () => {
+  it.each([
+    [7, 'docker_pull_curl_failed'],
+    [null, 'docker_pull_no_exit_code'],
+  ])('reports where a setup pull failed when curl ended with %s', async (code, operationDetail) => {
     await expect(
       pullImageWithCurl(IMAGE_REF, {
-        run: async () => ({ code: 7, stdout: '', stderr: 'curl: (7) Failed to connect' }),
+        operation: 'setup',
+        run: async () => ({ code, stdout: '', stderr: 'curl: Failed to connect' }),
       })
-    ).rejects.toMatchObject({ code: 'IO_ERROR', details: expect.stringContaining('Failed to connect') })
+    ).rejects.toMatchObject({
+      code: 'IO_ERROR',
+      details: expect.stringContaining('Failed to connect'),
+      diagnostic: { component: 'environment', operation: 'setup', stage: 'execute', operationDetail },
+    })
   })
 
   it('is cancelled by its signal', async () => {
@@ -342,6 +354,9 @@ describe('pullImageWithCurl (inside a WSL guest, design D4 of add-tensorrt-llm-w
         run: async () => ({ code: 0, stdout: '', stderr: '' }),
         verify: async () => ({ code: 1, stdout: '[]', stderr: 'Error: No such image' }),
       })
-    ).rejects.toMatchObject({ code: 'IO_ERROR' })
+    ).rejects.toMatchObject({
+      code: 'IO_ERROR',
+      diagnostic: { operation: 'download', operationDetail: 'docker_pull_image_not_present' },
+    })
   })
 })

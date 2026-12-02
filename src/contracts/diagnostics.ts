@@ -54,6 +54,10 @@ export const FAILURE_OPERATION_DETAILS = [
   'foundry_local_host_stopped_before_ready',
   'litert_lm_library_not_loaded',
   'litert_lm_host_stopped_before_ready',
+  'docker_pull_daemon_rejected',
+  'docker_pull_curl_failed',
+  'docker_pull_no_exit_code',
+  'docker_pull_image_not_present',
 ] as const
 export const FAILURE_REASONS = [
   'cancelled',

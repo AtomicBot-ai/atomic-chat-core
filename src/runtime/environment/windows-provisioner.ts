@@ -608,6 +608,7 @@ export function createWindowsProvisioner(deps: WindowsProvisionerDeps): Environm
     if (inspected !== null && !inspected.found) await own([ownedImageId(probeImage)])
     await pullImageWithCurl(probeImage, {
       run: (argv, call) => transport.exec(argv, { user: GUEST_ROOT, ...call }),
+      operation: 'setup',
       signal,
       verify: docker,
     })
