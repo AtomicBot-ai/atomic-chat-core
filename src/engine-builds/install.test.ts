@@ -1,7 +1,8 @@
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import type * as Fs from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { c as tarCreate } from 'tar'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTmpDataFolder } from '../../test/helpers/tmp-data-folder.js'
 import type { TmpDataFolder } from '../../test/helpers/tmp-data-folder.js'
 import { AtomicCoreError } from '../contracts/index.js'
@@ -9,6 +10,11 @@ import { DOWNLOAD_CANCELLED, HASH_MISMATCH_MESSAGE } from '../downloads/index.js
 import type { DownloadItem } from '../downloads/index.js'
 import { DISK_SPACE_FACTOR, installStaged } from './install.js'
 import type { StagedInstall } from './install.js'
+
+vi.mock(import('node:fs/promises'), async (original) => {
+  const fs = await original()
+  return { ...fs, rename: vi.fn(fs.rename) }
+})
 
 let data: TmpDataFolder
 let archive: string
@@ -20,7 +26,10 @@ beforeEach(async () => {
   archive = join(data.root, 'build.tar.gz')
   await tarCreate({ gzip: true, cwd: src, file: archive }, ['server'])
 })
-afterEach(() => data.cleanup())
+afterEach(async () => {
+  vi.mocked(rename).mockReset()
+  await data.cleanup()
+})
 
 /** A downloader that "downloads" by copying the fixture archive to every save path. */
 function copyingDownloader(fail?: Error) {
@@ -140,4 +149,36 @@ it('restores the prior directory when activation rejects the new tree', async ()
   await expect(installStaged(p)).rejects.toMatchObject({ code: 'ENGINE_INSTALL_FAILED' })
   expect(await readFile(join(p.target, 'server'), 'utf8')).toBe('working')
   expect(await readdir(tagDir())).toEqual(['backend'])
+})
+
+describe('installStaged directory moves on Windows', () => {
+  const held = () => Object.assign(new Error('The directory is temporarily held open'), { code: 'EPERM' })
+
+  it('publishes the prepared build after the first rename is blocked', async () => {
+    const p = plan({ platform: 'win32' })
+    vi.mocked(rename).mockRejectedValueOnce(held())
+
+    await expect(installStaged(p)).resolves.toEqual({ replaced: false })
+    expect(await readFile(join(p.target, 'server'), 'utf8')).toBe('new build')
+    expect(await readdir(tagDir())).toEqual(['backend'])
+    expect(rename).toHaveBeenCalledTimes(2)
+  })
+
+  it('restores a held previous build and returns the original publication failure', async () => {
+    const p = plan({ platform: 'win32' })
+    const actual = await vi.importActual<typeof Fs>('node:fs/promises')
+    const staging = `${p.target}.incoming-42`
+    const failure = Object.assign(new Error('Could not move staging'), { code: 'EIO' })
+    await mkdir(p.target, { recursive: true })
+    await writeFile(join(p.target, 'server'), 'working')
+    vi.mocked(rename)
+      .mockImplementationOnce(actual.rename)
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(held())
+
+    await expect(installStaged(p)).rejects.toMatchObject({ code: 'ENGINE_INSTALL_FAILED', cause: failure })
+    expect(await readFile(join(p.target, 'server'), 'utf8')).toBe('working')
+    expect(await readdir(tagDir())).toEqual(['backend'])
+    expect(vi.mocked(rename).mock.calls.filter(([from]) => from === staging)).toHaveLength(1)
+  })
 })
