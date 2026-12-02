@@ -4,7 +4,7 @@
  * arguments, readiness line, `/v1/*` routes, exit codes and stop on SIGTERM or stdin end as
  * `src/runtime/litert-lm/host/run.ts` with a real library.
  *
- *   FAKE_LITERT_MODE     ready (default) | crash-after-ready | hang | exit-3 | exit-6 | exit-7
+ *   FAKE_LITERT_MODE     ready (default) | crash-after-ready | hang | exit-3 | exit-4 | exit-6 | exit-7
  *   FAKE_LITERT_ARGV     a file each start appends {argv} to
  *   FAKE_LITERT_INSPECT  the JSON `inspect` prints (default: a Gemma 4 E2B file on CPU and GPU)
  */
@@ -57,6 +57,10 @@ if (argv[0] !== 'serve') {
   process.exit(2)
 }
 
+if (mode === 'exit-4') {
+  console.error('The host could not open private-fixture.')
+  process.exit(4)
+}
 if (mode === 'exit-6') {
   console.error(
     JSON.stringify({ code: 'LITERT_LM_MODEL_REQUIRES_NEWER_ENGINE', required: '0.19', engine: '0.18.1' })

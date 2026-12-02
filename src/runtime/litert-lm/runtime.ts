@@ -132,12 +132,22 @@ function hostError(exitCode: number | null, stderr: string): AtomicCoreError {
       'This model file does not run on its backend here.',
       said
     )
+  const libraryDidNotLoad = exitCode === 3
   return new AtomicCoreError(
     'LITERT_LM_HOST_ERROR',
-    exitCode === 3
+    libraryDidNotLoad
       ? 'The LiteRT-LM library does not load on this computer.'
       : 'The LiteRT-LM host stopped before the model was ready.',
-    said || `exit code ${String(exitCode)}`
+    said || `exit code ${String(exitCode)}`,
+    {
+      diagnostic: {
+        component: 'runtime',
+        operation: 'load',
+        operationDetail: libraryDidNotLoad
+          ? 'litert_lm_library_not_loaded'
+          : 'litert_lm_host_stopped_before_ready',
+      },
+    }
   )
 }
 
