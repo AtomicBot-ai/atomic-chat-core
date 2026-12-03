@@ -20,6 +20,7 @@
  */
 import http from 'node:http'
 import { AtomicCoreError } from '../../contracts/index.js'
+import type { FailureDiagnostic } from '../../contracts/index.js'
 import { DOCKER_SOCKET_PATH, assertDigest, assertSafeArgvValue } from './argv.js'
 import { inspectImage } from './operations.js'
 import type { DockerExec, ImageRef, PullProgress, PullProgressCallback } from './types.js'
@@ -146,6 +147,8 @@ export type EngineApiCommand = (
 
 export interface PullImageWithCurlOptions extends Omit<PullImageOptions, 'socketPath'> {
   run: EngineApiCommand
+  /** The GPU-check image is part of setup, while the engine image is the download step. */
+  operation?: 'setup' | 'download'
   /** How long the whole pull may take; generous by default, an engine image is tens of gigabytes. */
   timeoutMs?: number
 }
@@ -161,6 +164,19 @@ export async function pullImageWithCurl(image: ImageRef, options: PullImageWithC
   const repository = assertSafeArgvValue(image.repository, 'image repository')
   const digest = assertDigest(image.digest, 'image digest')
   const cancelled = (): boolean => options.signal?.aborted === true
+  const pullError = (
+    operationDetail: NonNullable<FailureDiagnostic['operationDetail']>,
+    message: string,
+    details: string
+  ) =>
+    new AtomicCoreError('IO_ERROR', message, details, {
+      diagnostic: {
+        component: 'environment',
+        operation: options.operation ?? 'download',
+        stage: 'execute',
+        operationDetail,
+      },
+    })
   if (cancelled()) throw new AtomicCoreError('MODEL_LOAD_CANCELLED', 'Image pull was cancelled.')
   const path = `/images/create?fromImage=${encodeURIComponent(repository)}&tag=${encodeURIComponent(digest)}`
   const tracker = new PullProgressTracker(options.knownTotalBytes)
@@ -175,7 +191,11 @@ export async function pullImageWithCurl(image: ImageRef, options: PullImageWithC
       return // a partial/non-JSON line; one bad line should not fail the whole pull
     }
     if (parsed.error) {
-      failure = ioError('Docker image pull failed.', parsed.errorDetail?.message ?? parsed.error)
+      failure = pullError(
+        'docker_pull_daemon_rejected',
+        'Docker image pull failed.',
+        parsed.errorDetail?.message ?? parsed.error
+      )
       return
     }
     const progress = tracker.observe(parsed)
@@ -217,7 +237,8 @@ export async function pullImageWithCurl(image: ImageRef, options: PullImageWithC
   if (cancelled()) throw new AtomicCoreError('MODEL_LOAD_CANCELLED', 'Image pull was cancelled.')
   if (failure !== null) throw failure
   if (answer.code !== 0) {
-    throw ioError(
+    throw pullError(
+      answer.code === null ? 'docker_pull_no_exit_code' : 'docker_pull_curl_failed',
       answer.code === null
         ? 'Could not reach the Docker daemon.'
         : `Docker image pull failed (curl exited ${answer.code}).`,
@@ -227,7 +248,8 @@ export async function pullImageWithCurl(image: ImageRef, options: PullImageWithC
   if (options.verify) {
     const { found } = await inspectImage(options.verify, image)
     if (!found) {
-      throw ioError(
+      throw pullError(
+        'docker_pull_image_not_present',
         'Docker image pull completed but the image is not present locally.',
         `${repository}@${digest}`
       )

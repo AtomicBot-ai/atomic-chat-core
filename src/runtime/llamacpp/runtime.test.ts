@@ -5,6 +5,7 @@ import { createServer } from 'node:net'
 import { ChildProcess } from 'node:child_process'
 import type { Server } from 'node:net'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import {
   fakeLlamaSpawn,
   fakeLlamaSpawnRaw,
@@ -1095,6 +1096,63 @@ describe('shutdown', () => {
 })
 
 describe('getDevices', () => {
+  it('reads the device list delivered after process exit and the old drain delay', async () => {
+    const child = new ChildProcess()
+    const pipe = new PassThrough()
+    child.stdout = pipe
+    let stdout = ''
+    pipe.setEncoding('utf8').on('data', (text: string) => {
+      stdout += text
+    })
+    const probe: ManagedProcess = {
+      child,
+      pid: -1,
+      exited: Promise.resolve({ code: 0, signal: null }),
+      terminate: async () => ({ code: 0, signal: null }),
+      output: () => ({ stdout, stderr: '' }),
+      spawnFailure: () => undefined,
+    }
+    const runtime = await makeRuntime({ probeDevicesWith: () => probe })
+    vi.useFakeTimers()
+    try {
+      const result = runtime.getDevices('/backend/llama-server').catch((error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(20)
+      pipe.end('Available devices:\n  CUDA0: Example GPU (1024 MiB, 512 MiB free)\n')
+      expect(await result).toEqual([{ id: 'CUDA0', name: 'Example GPU', mem: 1024, free: 512 }])
+    } finally {
+      pipe.destroy()
+      vi.useRealTimers()
+    }
+  })
+
+  it('still times out if the probe exited but its output pipe stays open', async () => {
+    const child = new ChildProcess()
+    const pipe = new PassThrough()
+    child.stderr = pipe
+    const probe: ManagedProcess = {
+      child,
+      pid: -1,
+      exited: Promise.resolve({ code: 0, signal: null }),
+      terminate: async () => ({ code: 0, signal: null }),
+      output: () => ({ stdout: '', stderr: '' }),
+      spawnFailure: () => undefined,
+    }
+    const runtime = await makeRuntime({ probeDevicesWith: () => probe })
+    vi.useFakeTimers()
+    try {
+      const result = runtime.getDevices('/backend/llama-server').catch((error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(DEVICE_PROBE_TIMEOUT_MS)
+      expect(await result).toMatchObject({
+        code: 'DEVICE_LIST_PARSE_FAILED',
+        diagnostic: { operationDetail: 'device_probe_timeout' },
+      })
+      expect(pipe.destroyed).toBe(true)
+    } finally {
+      pipe.destroy()
+      vi.useRealTimers()
+    }
+  })
+
   it('shares overlapping probes for the same binary and refreshes the next request', async () => {
     const probe: ManagedProcess = {
       child: new ChildProcess(),

@@ -20,6 +20,7 @@
 
 import type { WriteStream } from 'node:fs'
 import { dirname, win32 } from 'node:path'
+import { finished } from 'node:stream/promises'
 import { AtomicCoreError } from '../../contracts/index.js'
 import type {
   ContextPlan,
@@ -1034,13 +1035,24 @@ export class LlamacppRuntime implements LocalRuntime {
       userEnv: {},
     })
     const proc = spawnOne({ exe: exePath, args: ['--list-devices'], env, cwd })
+    const pipes = [proc.child.stdout, proc.child.stderr].filter((pipe) => pipe != null)
+    // Process exit can arrive before stdout and stderr finish delivering the device list.
+    const completed = proc.exited.then(async (exit) => {
+      if (!proc.spawnFailure())
+        await Promise.allSettled(pipes.map((pipe) => finished(pipe, { writable: false, cleanup: true })))
+      return exit
+    })
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<'timeout'>((resolve) => {
       timer = setTimeout(() => resolve('timeout'), DEVICE_PROBE_TIMEOUT_MS).unref()
     })
-    const outcome = await Promise.race([proc.exited, timeout]).finally(() => clearTimeout(timer))
+    const outcome = await Promise.race([completed, timeout]).finally(() => clearTimeout(timer))
     if (outcome === 'timeout') {
-      await proc.terminate(500)
+      try {
+        await proc.terminate(500)
+      } finally {
+        for (const pipe of pipes) pipe.destroy()
+      }
       throw new AtomicCoreError(
         'DEVICE_LIST_PARSE_FAILED',
         'Timed out while listing llama.cpp devices.',
@@ -1068,7 +1080,6 @@ export class LlamacppRuntime implements LocalRuntime {
           operationDetail: 'device_probe_spawn_failed',
         },
       })
-    await new Promise((r) => setTimeout(r, 10)) // let the line readers drain
     const { stdout, stderr } = proc.output()
     try {
       return parseDeviceOutput(`${stdout}\n${stderr}`)
