@@ -278,14 +278,22 @@ export class FastFlowLmRuntime implements LocalRuntime {
               })
               return r.ok && loadedCheckpoint(await r.json(), metadata.checkpoint)
             },
-            classifyExit: (_exit, stderr, stdout) => {
+            classifyExit: (exit, stderr, stdout) => {
               const log = (stderr + '\n' + stdout).slice(-4096)
               return new AtomicCoreError(
                 /device.*busy|npu.*in use|EBUSY/i.test(log)
                   ? 'FASTFLOWLM_DEVICE_BUSY'
                   : 'FASTFLOWLM_PROCESS_CRASH',
                 'FastFlowLM exited during model load.',
-                log
+                log,
+                {
+                  diagnostic: {
+                    component: 'runtime',
+                    operation: 'load',
+                    exitCode: exit.code,
+                    signal: exit.signal,
+                  },
+                }
               )
             },
             timeoutError: (stderr) =>
