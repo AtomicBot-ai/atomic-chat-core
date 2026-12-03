@@ -26,10 +26,11 @@ import { promisify } from 'node:util'
 import { basename, dirname, join } from 'node:path'
 import { AtomicCoreError } from '../../contracts/index.js'
 import { samePath } from '../../diffusion/containment.js'
-import type { LocalProviderId } from '../../contracts/index.js'
+import type { DiskErrorTag, LocalProviderId } from '../../contracts/index.js'
 import type { DataLayout } from '../../config/index.js'
 import {
   DOWNLOAD_CANCELLED,
+  classifyIoError,
   diskFaultMessage,
   heldFileFaultTag,
   retryTransientFs,
@@ -115,22 +116,28 @@ export async function moveWithRetry(
   try {
     await retryTransientFs(op, { ...retry, platform })
   } catch (error) {
-    const tag = heldFileFaultTag(error, platform)
-    const message = error instanceof Error ? error.message : String(error)
-    const diagnostic: FailureDiagnostic = {
-      component: 'backend',
-      operation: 'install',
-      stage: 'persist',
-      ...(tag !== 'disk_fs_limit' ? { reason: tag } : {}),
-    }
-    throw Object.defineProperty(
-      new Error(diskFaultMessage(tag, `${what}: ${message}`), { cause: error }),
-      'diagnostic',
-      {
-        value: Object.freeze(diagnostic),
-      }
-    )
+    throw installDiskError(error, what, heldFileFaultTag(error, platform), 'persist')
   }
+}
+
+function installDiskError(
+  error: unknown,
+  what: string,
+  tag: DiskErrorTag,
+  stage: 'prepare' | 'persist'
+): Error {
+  const message = error instanceof Error ? error.message : String(error)
+  const diagnostic: FailureDiagnostic = {
+    component: 'backend',
+    operation: 'install',
+    stage,
+    ...(tag !== 'disk_fs_limit' ? { reason: tag } : {}),
+  }
+  return Object.defineProperty(
+    new Error(diskFaultMessage(tag, `${what}: ${message}`), { cause: error }),
+    'diagnostic',
+    { value: Object.freeze(diagnostic) }
+  )
 }
 
 function previousPackDir(target: string): string {
@@ -694,9 +701,25 @@ export class BackendService {
         : this.deps.provider === 'atomic-prism'
           ? await this.prismDownloads(version, backend, staging, options)
           : await this.upstreamDownloads(version, backend, staging, options)
-    await rm(staging, { recursive: true, force: true })
-    await mkdir(staging, { recursive: true })
+    let stagingCleared = false
     try {
+      await moveWithRetry(
+        () => rm(staging, { recursive: true, force: true }),
+        `Could not clear the staging directory for ${version}/${backend}`,
+        platform,
+        retry
+      )
+      stagingCleared = true
+      await retryTransientFs(() => mkdir(staging, { recursive: true }), { ...retry, platform }).catch(
+        (error: unknown) => {
+          throw installDiskError(
+            error,
+            `Could not create the staging directory for ${version}/${backend}`,
+            classifyIoError(error),
+            'prepare'
+          )
+        }
+      )
       await this.deps.downloader.download(options.taskId, plan.items)
       for (const archive of plan.archives) {
         await extractArchive(archive, staging)
@@ -856,10 +879,11 @@ export class BackendService {
       // Nothing half-installed survives: a partial pack would be picked up by backend selection and
       // would fail later as a model that will not load. A staging directory Windows still holds is
       // left to the next install (which clears it first) rather than hiding why this one failed.
-      await retryTransientFs(() => rm(staging, { recursive: true, force: true }), {
-        ...retry,
-        platform,
-      }).catch((cleanup: unknown) => this.deps.log?.(`could not remove ${staging}: ${String(cleanup)}`))
+      if (stagingCleared)
+        await retryTransientFs(() => rm(staging, { recursive: true, force: true }), {
+          ...retry,
+          platform,
+        }).catch((cleanup: unknown) => this.deps.log?.(`could not remove ${staging}: ${String(cleanup)}`))
       throw e
     }
 
