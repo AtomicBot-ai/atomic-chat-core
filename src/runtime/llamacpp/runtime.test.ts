@@ -1258,6 +1258,34 @@ describe('getDevices', () => {
       code: 'BINARY_NOT_FOUND',
     })
   })
+
+  it('uses the same probe error for a synchronous spawn refusal and retains the OS cause', async () => {
+    const refusal = Object.assign(new Error('spawn /private/backend/llama-server EPERM'), { code: 'EPERM' })
+    const wrapped = new AtomicCoreError('IO_ERROR', 'An input/output error occurred.', refusal.message, {
+      cause: refusal,
+    })
+    const runtime = await makeRuntime({
+      probeDevicesWith: () => {
+        throw wrapped
+      },
+    })
+    const error: unknown = await runtime.getDevices('/private/backend/llama-server').catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: 'BINARY_NOT_FOUND',
+      message: 'Cannot run the llama.cpp backend.',
+      details: refusal.message,
+      cause: wrapped,
+    })
+    const tags = diagnosticTags(error, classifyFailure(error, { component: 'http', operation: 'request' }))
+    expect(tags).toMatchObject({
+      component: 'runtime',
+      operation: 'request',
+      failure_stage: 'spawn',
+      operation_detail: 'device_probe_spawn_failed',
+      cause_code: 'EPERM',
+    })
+    expect(JSON.stringify(tags)).not.toContain('/private')
+  })
 })
 
 function isAlive(pid: number): boolean {
