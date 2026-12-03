@@ -206,6 +206,18 @@ interface Session {
 
 export const DEVICE_PROBE_TIMEOUT_MS = 10_000
 
+function deviceProbeSpawnFailure(cause: Error, details = cause.message): AtomicCoreError {
+  return new AtomicCoreError('BINARY_NOT_FOUND', 'Cannot run the llama.cpp backend.', details, {
+    cause,
+    diagnostic: {
+      component: 'runtime',
+      operation: 'request',
+      stage: 'spawn',
+      operationDetail: 'device_probe_spawn_failed',
+    },
+  })
+}
+
 export class LlamacppRuntime implements LocalRuntime {
   private readonly sessions = new Map<string, Session>()
   private readonly loading = new Map<string, Promise<SessionInfo>>()
@@ -1034,7 +1046,14 @@ export class LlamacppRuntime implements LocalRuntime {
       cuda: discoverCudaPaths(nodeCudaProbeEnv(this.platform, this.options.baseEnv ?? process.env)),
       userEnv: {},
     })
-    const proc = spawnOne({ exe: exePath, args: ['--list-devices'], env, cwd })
+    let proc: ManagedProcess
+    try {
+      proc = spawnOne({ exe: exePath, args: ['--list-devices'], env, cwd })
+    } catch (error) {
+      // spawnManaged wraps runtimes that throw before they can emit a child-process error.
+      if (!(error instanceof AtomicCoreError) || error.code !== 'IO_ERROR') throw error
+      throw deviceProbeSpawnFailure(error, error.details)
+    }
     const pipes = [proc.child.stdout, proc.child.stderr].filter((pipe) => pipe != null)
     // Process exit can arrive before stdout and stderr finish delivering the device list.
     const completed = proc.exited.then(async (exit) => {
@@ -1070,16 +1089,7 @@ export class LlamacppRuntime implements LocalRuntime {
       )
     }
     const failure = proc.spawnFailure()
-    if (failure)
-      throw new AtomicCoreError('BINARY_NOT_FOUND', 'Cannot run the llama.cpp backend.', failure.message, {
-        cause: failure,
-        diagnostic: {
-          component: 'runtime',
-          operation: 'request',
-          stage: 'spawn',
-          operationDetail: 'device_probe_spawn_failed',
-        },
-      })
+    if (failure) throw deviceProbeSpawnFailure(failure)
     const { stdout, stderr } = proc.output()
     try {
       return parseDeviceOutput(`${stdout}\n${stderr}`)

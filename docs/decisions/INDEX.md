@@ -11,6 +11,8 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-03** — [Classify synchronous and asynchronous device probe spawn failures alike](2026-12-03-classify-device-probe-spawn-failures.md)
+
 - **2026-12-03** — [Report backend staging preparation failures as disk errors](2026-12-03-report-backend-staging-disk-errors.md)
 
 - **2026-12-03** — [Preserve the FastFlowLM process exit on load failures](2026-12-03-preserve-fastflowlm-load-exit.md)
