@@ -12,12 +12,14 @@ import { dataLayout } from '../../config/index.js'
 import { AsyncMutex } from '../../diffusion/index.js'
 import { ProcessJournal } from '../../lock/index.js'
 import { FastFlowLmRegistry } from '../../models/index.js'
+import { diagnosticTags, loadFailureReport } from '../../telemetry/index.js'
 import { spawnAndAwaitReady } from '../shared/index.js'
 import { FastFlowLmRuntime } from './runtime.js'
 
 let root: string, cache: string, id: string, runtime: FastFlowLmRuntime, journal: ProcessJournal
 let takeFirstPort = false
 let deviceBusy = false
+let startupExit: { code: number | null; signal: 'SIGTERM' | null } | undefined
 let launchValues: Record<string, unknown> = {}
 let launchArgs: string[] = []
 const events: string[] = []
@@ -31,6 +33,7 @@ beforeEach(async () => {
   events.length = 0
   takeFirstPort = false
   deviceBusy = false
+  startupExit = undefined
   launchValues = {}
   launchArgs = []
   runtime = new FastFlowLmRuntime({
@@ -59,6 +62,8 @@ beforeEach(async () => {
       expect(spec.env).toMatchObject({ PATH: '/usr/bin:/bin' })
       for (const key of ['HF_TOKEN', 'OPENAI_API_KEY', 'FLM_BACKEND'])
         expect(spec.env).not.toHaveProperty(key)
+      if (startupExit && opts.classifyExit)
+        return Promise.reject(opts.classifyExit(startupExit, 'Failure from /private/flm.fixture', ''))
       if (takeFirstPort) {
         takeFirstPort = false
         return spawnAndAwaitReady(
@@ -134,6 +139,31 @@ it('refuses a foreign occupied NPU without signalling its owner or spawning a wo
     await exited
   }
 })
+
+it.each([
+  [{ code: 4, signal: null }, { exit_code: 4 }],
+  [{ code: null, signal: 'SIGTERM' }, { signal: 'SIGTERM' }],
+] as const)(
+  'reports the FastFlowLM startup exit %j without tagging process output',
+  async (exit, expected) => {
+    startupExit = exit
+    const error: unknown = await runtime.load(id).catch((cause: unknown) => cause)
+    expect(error).toMatchObject({
+      code: 'FASTFLOWLM_PROCESS_CRASH',
+      message: 'FastFlowLM exited during model load.',
+      details: expect.stringContaining('/private/flm.fixture'),
+    })
+    const report = loadFailureReport({ provider: 'fastflowlm', modelId: id, error })
+    if (!report?.diagnostic) throw new Error('Expected a FastFlowLM model load report')
+    const tags = diagnosticTags(report.error, report.diagnostic)
+    expect(tags).toMatchObject({
+      component: 'runtime',
+      operation: 'load',
+      ...expected,
+    })
+    expect(JSON.stringify(tags)).not.toContain('/private')
+  }
+)
 
 it('rejects a foreign Host, backend and path overrides before sending them to FLM', async () => {
   const { base, headers, dir, chat } = await load()
