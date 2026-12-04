@@ -15,7 +15,7 @@ import {
 
 const LATEST = 'b10269-1.4.0'
 const PREVIOUS = 'b10018-1.3.0'
-const TAG_PAGE = `https://github.com/AtomicBot-ai/atomic-engine/releases/tag/${LATEST}`
+const TAG_PAGE = `https://github.com/AtomicBot-ai/atomic-llama-cpp-turboquant/releases/tag/${LATEST}`
 const variants = (ids: string[]) =>
   ids.map((id) => ({ id, asset: `llama-turboquant-${id}.${id.startsWith('windows-') ? 'zip' : 'tar.gz'}` }))
 const RELEASE_INDEX = {
@@ -149,7 +149,7 @@ describe('TurboquantCatalogService', () => {
       [TURBOQUANT_RELEASE_INDEX_URL]: () => json({}, 404),
       [TURBOQUANT_LATEST_RELEASE_URL]: (init) => {
         expect(init?.redirect).toBe('manual')
-        return redirect(`/AtomicBot-ai/atomic-engine/releases/tag/${LATEST}`)
+        return redirect(`/AtomicBot-ai/atomic-llama-cpp-turboquant/releases/tag/${LATEST}`)
       },
     })
     const catalog = await svc.catalog({ supportedIds: ['linux-x64-vulkan', 'linux-x64-rocm'] })
@@ -217,7 +217,8 @@ describe('TurboquantCatalogService', () => {
   it('refuses a redirect that lands on a prerelease and moves to the legacy manifest', async () => {
     const { svc, log } = service({
       [TURBOQUANT_RELEASE_INDEX_URL]: () => json({}, 404),
-      [TURBOQUANT_LATEST_RELEASE_URL]: () => redirect('/AtomicBot-ai/atomic-engine/releases/tag/dev-latest'),
+      [TURBOQUANT_LATEST_RELEASE_URL]: () =>
+        redirect('/AtomicBot-ai/atomic-llama-cpp-turboquant/releases/tag/dev-latest'),
       [TURBOQUANT_LEGACY_MANIFEST_URL]: () => json(LEGACY_MANIFEST),
     })
     expect((await svc.catalog({ supportedIds: LINUX_IDS })).source).toBe('legacy-manifest')
