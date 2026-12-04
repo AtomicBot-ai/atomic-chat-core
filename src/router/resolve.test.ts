@@ -106,6 +106,7 @@ describe('LOCAL_SEARCH_ORDER', () => {
       'geniex',
       'fastflowlm',
       'strata',
+      'atomic-engine',
     ])
   })
 })

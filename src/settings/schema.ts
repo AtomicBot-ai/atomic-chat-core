@@ -1,3 +1,4 @@
+import atomicSchema from './schema/atomic-engine.json' with { type: 'json' }
 import strataSchema from './schema/strata.json' with { type: 'json' }
 /**
  * Provider setting schemas: the app's four extension `settings.json` descriptor arrays embedded verbatim
@@ -44,6 +45,7 @@ export const LOCAL_PROVIDER_IDS: readonly LocalProviderId[] = [
   'geniex',
   'fastflowlm',
   'strata',
+  'atomic-engine',
 ]
 
 const CONTROLLER_TYPES = new Set(['checkbox', 'input', 'dropdown', 'slider'])
@@ -80,6 +82,7 @@ const SCHEMAS: Record<LocalProviderId, readonly SettingDescriptor[]> = {
   'foundry-local': toDescriptors('foundry-local', foundryLocalSchema),
   'litert-lm': toDescriptors('litert-lm', liteRtLmSchema),
   'fastflowlm': toDescriptors('fastflowlm', fastflowlmSchema),
+  'atomic-engine': toDescriptors('atomic-engine', atomicSchema),
   'strata': toDescriptors('strata', strataSchema),
   'geniex': toDescriptors('geniex', geniexSchema),
 }
@@ -276,6 +279,7 @@ export const CANONICAL_VALUE_TYPES: Record<LocalProviderId, Readonly<Record<stri
   'sglang': SGLANG_VALUE_TYPES,
   'foundry-local': FOUNDRY_LOCAL_VALUE_TYPES,
   'litert-lm': LITERT_LM_VALUE_TYPES,
+  'atomic-engine': { context_length: 'number', timeout: 'number', mtp: 'boolean' },
   'strata': {
     context_length: 'number',
     gpu_id: 'string',

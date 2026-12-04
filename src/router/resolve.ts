@@ -34,6 +34,7 @@ export type LocalProvider =
   | 'geniex'
   | 'fastflowlm'
   | 'strata'
+  | 'atomic-engine'
 
 /**
  * The order local providers are searched in when a request names only a model. The same model id
@@ -61,6 +62,7 @@ export const LOCAL_SEARCH_ORDER: readonly LocalProvider[] = [
   'geniex',
   'fastflowlm',
   'strata',
+  'atomic-engine',
 ]
 
 /**

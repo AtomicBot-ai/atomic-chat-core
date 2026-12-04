@@ -159,6 +159,7 @@ const ENGINE_LABELS: Record<EngineBuildId, string> = {
   'foundry-local': 'Foundry Local',
   'litert-lm': 'LiteRT-LM',
   'fastflowlm': 'FastFlowLM',
+  'atomic-engine': 'Atomic Engine',
   'strata': 'Strata',
   'geniex': 'GenieX',
   'audio-cpp': 'audio.cpp',
@@ -265,14 +266,15 @@ export class EngineBuildsService {
       )
     this.installing.add(engine)
     this.installingTasks.add(request.task_id)
-    if (engine === 'fastflowlm' || engine === 'strata')
+    if (engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine')
       this.pendingInstalls.set(request.task_id, new AbortController())
     try {
       return await this.installLocked(engine, request)
     } finally {
       this.installing.delete(engine)
       this.installingTasks.delete(request.task_id)
-      if (engine === 'fastflowlm' || engine === 'strata') this.pendingInstalls.delete(request.task_id)
+      if (engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine')
+        this.pendingInstalls.delete(request.task_id)
     }
   }
 
@@ -281,7 +283,7 @@ export class EngineBuildsService {
     request: EngineBuildInstallRequest
   ): Promise<EngineBuildInstallResult> {
     const read = await this.readManifest(engine, { proxy: request.proxy ?? null })
-    if (engine === 'fastflowlm' || engine === 'strata')
+    if (engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine')
       this.pendingInstalls.get(request.task_id)?.signal.throwIfAborted()
     const manifest = read.manifest
     if (!manifest)
@@ -307,6 +309,11 @@ export class EngineBuildsService {
     // must not replace a newer build (spec "Установка сборки").
     if (active && compareBuilds(engine, active, target) > 0)
       return { installed: false, reason: 'active-is-newer', build: top, retired: [], kept_in_use: [] }
+    if (
+      target.atomicRelease &&
+      builds.some((b) => b.tag === tag && !isDeepStrictEqual(b.atomicRelease, target.atomicRelease))
+    )
+      throw new AtomicCoreError('ENGINE_INSTALL_FAILED', 'Installed Atomic Engine release metadata changed.')
     const present = builds.find(
       (build) => build.tag === tag && build.backend_id === choice.backend_id && build.origin === 'downloaded'
     )
@@ -393,11 +400,14 @@ export class EngineBuildsService {
       )
     const dir = join(this.deps.roots[engine], tag, backendId)
     if (engine === 'fastflowlm') await assertFastFlowLmPath(this.deps.dataFolder, dir, true)
-    if (engine === 'strata') await assertStrataBuildPath(this.deps.dataFolder, dir)
+    if (engine === 'strata' || engine === 'atomic-engine')
+      await assertStrataBuildPath(this.deps.dataFolder, dir, engine)
     const sha256 = archives[0]?.sha256 ?? null
     const context = this.context(engine)
     const controller =
-      engine === 'fastflowlm' || engine === 'strata' ? this.pendingInstalls.get(request.task_id) : undefined
+      engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine'
+        ? this.pendingInstalls.get(request.task_id)
+        : undefined
     const probe: (staging: string) => Promise<EngineProbeFacts | void> =
       this.deps.probe?.[engine] ??
       ((staging) => descriptor.probe(staging, context, backendId, release, controller?.signal))
@@ -407,10 +417,11 @@ export class EngineBuildsService {
       ...(controller
         ? {
             signal: controller.signal,
-            regularFilesOnly: engine === 'strata' ? 'sibling-symlinks' : true,
+            regularFilesOnly: engine === 'strata' || engine === 'atomic-engine' ? 'sibling-symlinks' : true,
             commit: (swap: () => Promise<boolean>) =>
               host.exclusive(async () => {
-                if (engine === 'strata') await assertStrataBuildPath(this.deps.dataFolder, dir)
+                if (engine === 'strata' || engine === 'atomic-engine')
+                  await assertStrataBuildPath(this.deps.dataFolder, dir, engine)
                 else await assertFastFlowLmPath(this.deps.dataFolder, dir, true)
                 controller.signal.throwIfAborted()
                 this.pendingInstalls.delete(request.task_id)
@@ -444,6 +455,7 @@ export class EngineBuildsService {
           probe: facts,
           ...(release.min_core_version ? { minCoreVersion: release.min_core_version } : {}),
           ...(release.flmIdentity ? { flmIdentity: release.flmIdentity } : {}),
+          ...(release.atomicRelease ? { atomicRelease: release.atomicRelease } : {}),
           ...(release.strataRelease ? { strataRelease: release.strataRelease } : {}),
         }),
     })
@@ -499,7 +511,8 @@ export class EngineBuildsService {
           'Unload the model running from this build before removing it.'
         )
       if (engine === 'fastflowlm') await assertFastFlowLmPath(this.deps.dataFolder, dir)
-      if (engine === 'strata') await assertStrataBuildPath(this.deps.dataFolder, dir)
+      if (engine === 'strata' || engine === 'atomic-engine')
+        await assertStrataBuildPath(this.deps.dataFolder, dir, engine)
       return removeOwnedBuild(this.deps.roots[engine], dir, this.deps.platform)
     })
     if (removed) {
@@ -534,10 +547,10 @@ export class EngineBuildsService {
       for (const name of await readdir(join(root, tag.name)).catch(() => [] as string[]))
         if (/\.(incoming|retired)-\d+(\.download)?$/.test(name)) {
           const leftover = join(root, tag.name, name)
-          if (engine === 'strata') {
+          if (engine === 'strata' || engine === 'atomic-engine') {
             // Incomplete unmarked trees may be user files; only recover/remove our owned trees.
             if (!(await lstat(join(leftover, '.atomic-owned')).catch(() => null))?.isFile()) continue
-            await assertStrataBuildPath(this.deps.dataFolder, leftover)
+            await assertStrataBuildPath(this.deps.dataFolder, leftover, engine)
             if (/\.retired-\d+$/.test(name)) {
               const target = leftover.slice(0, leftover.lastIndexOf('.retired-'))
               await assertStrataBuildPath(this.deps.dataFolder, target)

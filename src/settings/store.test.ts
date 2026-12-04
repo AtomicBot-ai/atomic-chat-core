@@ -175,9 +175,11 @@ describe('SettingsStore.open', () => {
       'litert-lm': canonicalProviderDefaults('litert-lm'),
       'geniex': canonicalProviderDefaults('geniex'),
       'fastflowlm': canonicalProviderDefaults('fastflowlm'),
+      'atomic-engine': canonicalProviderDefaults('atomic-engine'),
       'strata': canonicalProviderDefaults('strata'),
     })
     // canonical, not raw: the schema ships timeout "1800" and fit_ctx 4096
+    expect(store.get('atomic-engine')).toMatchObject({ context_length: 0, mtp: true })
     expect(store.get('llamacpp-upstream')).toMatchObject({
       timeout: 1800,
       fit_ctx: '4096',

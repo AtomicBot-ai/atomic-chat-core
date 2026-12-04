@@ -39,6 +39,7 @@ const OWNED_BY: Record<LocalProvider, string> = {
   'litert-lm': 'litert-lm',
   'geniex': 'geniex',
   'fastflowlm': 'fastflowlm',
+  'atomic-engine': 'atomic-engine',
   'strata': 'strata',
 }
 

@@ -1,0 +1,149 @@
+import { chmod, mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import fixture from '../../test/fixtures/atomic-engine/manifest.json' with { type: 'json' }
+import { makeTmpDataFolder } from '../../test/helpers/tmp-data-folder.js'
+import {
+  atomicBuildKey,
+  atomicDevice,
+  atomicEngineDescriptor as descriptor,
+  parseAtomicManifest,
+} from './atomic-engine.js'
+import type { EngineContext, BuildRecordInfo } from './engines.js'
+import type { StrataHostFacts } from '../runtime/strata/index.js'
+
+const release = parseAtomicManifest(fixture).releases[0]!
+const variant = release.variants[0]!
+const metal: StrataHostFacts = {
+  os: 'macos',
+  arch: 'arm64',
+  osVersion: '15.1',
+  ramBytes: 64e9,
+  devices: [{ id: 'apple:0', vendor: 'apple', architecture: 'apple-gpu', memoryBytes: 64e9, unified: true }],
+}
+
+it('reads an unpublished manifest and orders qualified rebuilds numerically', () => {
+  expect(parseAtomicManifest({ schema_version: 1, releases: [] }).releases).toEqual([])
+  expect(atomicBuildKey('atomic-v0.1.0-rc1')).toBeNull()
+  const tags = ['atomic-v0.1.0-r2', 'atomic-v0.1.0-r10']
+  expect(
+    parseAtomicManifest({
+      schema_version: 1,
+      releases: tags.map((tag) => ({ ...release, tag })),
+    }).releases.map((r) => r.tag)
+  ).toEqual([...tags].reverse())
+})
+
+it.each([
+  { python: '../python' },
+  { executable: '/tmp/native' },
+  { quants: [{ ...variant.quants[0], model_repo: '../unsafe' }] },
+  { args: ['--native', '{weights}'] },
+  { mtp_off_args: ['{unknown}'] },
+  { server: variant.engine },
+  { quants: [{ ...variant.quants[0], weights: [] }] },
+  { quants: [{ ...variant.quants[0], resident_weight_bytes: 0 }] },
+  { quants: [{ ...variant.quants[0], resident_weight_bytes: 8 }] },
+])('rejects invalid release metadata %j', (change) => {
+  expect(() =>
+    parseAtomicManifest({
+      schema_version: 1,
+      releases: [{ ...release, variants: [{ ...variant, ...change }] }],
+    })
+  ).toThrow()
+})
+
+it('matches only supported GPUs and driver versions on each platform', () => {
+  expect(atomicDevice(variant, metal)?.id).toBe('apple:0')
+  expect(atomicDevice(variant, { ...metal, arch: 'x64' })).toBeUndefined()
+  for (const os of ['windows', 'linux']) {
+    const gpu = {
+      id: 'cuda:1',
+      ordinal: 1,
+      vendor: 'nvidia' as const,
+      architecture: 'sm_89',
+      driverVersion: '580.40',
+      memoryBytes: 24e9,
+      unified: false,
+    }
+    const host = { os, arch: 'x64', glibcVersion: '2.35', ramBytes: 32e9, devices: [gpu] }
+    const cuda = {
+      ...variant,
+      target: os + '-x86_64-cuda13',
+      gpu_architectures: ['sm_89'],
+      minimum_driver: '580.12',
+    }
+    expect(atomicDevice(cuda, host)).toEqual(gpu)
+    expect(atomicDevice(cuda, { ...host, devices: [{ ...gpu, driverVersion: '570' }] })).toBeUndefined()
+    expect(atomicDevice(cuda, { ...host, devices: [] })).toBeUndefined()
+  }
+})
+
+it('pins the native asset to its tag and reopens its build offline', async () => {
+  const data = await makeTmpDataFolder()
+  try {
+    const ctx = { root: data.root, strataHardware: async () => metal } as EngineContext
+    const manifest = parseAtomicManifest(fixture)
+    const choice = await descriptor.hostChoice(ctx, manifest)
+    expect(choice.backend_id).toBe(variant.target)
+    expect(descriptor.archives(manifest, variant.target, choice.release)).toEqual(
+      [variant.engine].map((a) => ({
+        ...a,
+        url: 'https://github.com/AtomicBot-ai/atomic-engine/releases/download/' + release.tag + '/' + a.name,
+      }))
+    )
+    const dir = join(data.root, release.tag, variant.target)
+    await mkdir(dir, { recursive: true })
+    await descriptor.record(dir, { atomicRelease: release, installedAtMs: 12 } as BuildRecordInfo)
+    expect(descriptor.active(await descriptor.builds(ctx))).toMatchObject({
+      dir,
+      tag: release.tag,
+      atomicVariant: variant,
+    })
+  } finally {
+    await data.cleanup()
+  }
+})
+
+it('skips releases requiring a newer core and incompatible stdio adapters before selecting a download', () => {
+  const future = { ...release, tag: 'atomic-v9.0.0-r1', minimum_core_version: '99.0.0' }
+  const old = { ...release, tag: 'atomic-v8.0.0-r1', adapter_version: 1 }
+  expect(parseAtomicManifest({ schema_version: 1, releases: [future, old, release] }).releases).toEqual([
+    release,
+  ])
+  expect(() =>
+    parseAtomicManifest({ schema_version: 1, releases: [{ ...future, minimum_core_version: 'latest' }] })
+  ).toThrow()
+})
+
+it.skipIf(process.platform === 'win32')(
+  'accepts native --help with exit 2 and rejects an unrelated executable',
+  async () => {
+    const data = await makeTmpDataFolder()
+    try {
+      const exe = join(data.root, variant.executable)
+      await mkdir(join(data.root, 'native'))
+      const ctx = { platform: process.platform, env: process.env } as EngineContext
+      const selected = { tag: release.tag, published_at: null, atomicRelease: release }
+      await writeFile(
+        exe,
+        '#!/bin/sh\ntest "$1" = --help || exit 9\necho "usage: strata-poly --serve" >&2\nexit 2\n'
+      )
+      await chmod(exe, 0o755)
+      await descriptor.probe(data.root, ctx, variant.target, selected)
+      await writeFile(exe, '#!/bin/sh\necho wrong\n')
+      await expect(descriptor.probe(data.root, ctx, variant.target, selected)).rejects.toThrow('advertise')
+    } finally {
+      await data.cleanup()
+    }
+  }
+)
+
+it('allows a second qualified GGUF model from the manifest', () => {
+  const quant = { ...variant.quants[0]!, model_id: 'Lab/Another-Q4', model_repo: 'Lab/Another-GGUF' }
+  const next = { ...variant, quants: [...variant.quants, quant] }
+  expect(
+    parseAtomicManifest({ schema_version: 1, releases: [{ ...release, variants: [next] }] }).releases[0]
+      ?.variants[0]?.quants
+  ).toContainEqual(quant)
+})

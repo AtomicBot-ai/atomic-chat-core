@@ -119,7 +119,10 @@ export function findSelectedLocalSession(
   modelId: string,
   provider: LocalProvider
 ): LocalTarget | undefined {
-  return ex.deps.findLocal(provider, modelId) ?? findLocalSession(ex, modelId)
+  return (
+    ex.deps.findLocal(provider, modelId) ??
+    (provider === 'atomic-engine' ? undefined : findLocalSession(ex, modelId))
+  )
 }
 
 /** The 503 for a model selected on a local engine that no local engine has a session of. */

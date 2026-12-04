@@ -1,0 +1,232 @@
+import { createHash } from 'node:crypto'
+import { resolve } from 'node:path'
+import { AtomicProcess } from '../runtime/atomic-engine/index.js'
+import { gguf } from '../../test/fixtures/atomic-engine/tokenizer.js'
+import { expect, it, vi } from 'vitest'
+import fixture from '../../test/fixtures/atomic-engine/manifest.json' with { type: 'json' }
+import { makeTmpDataFolder } from '../../test/helpers/tmp-data-folder.js'
+import { parseAtomicManifest, type Build } from '../engine-builds/index.js'
+import type { StrataHostFacts } from '../runtime/strata/index.js'
+import { wireAtomicEngine } from './atomic-engine.js'
+
+const release = parseAtomicManifest(fixture).releases[0]!
+const variant = release.variants[0]!
+const id = variant.quants[0]!.model_id
+const metal: StrataHostFacts = {
+  os: 'macos',
+  osVersion: '15.1',
+  arch: 'arm64',
+  ramBytes: 64e9,
+  devices: [{ id: 'apple:0', vendor: 'apple', architecture: 'apple-gpu', memoryBytes: 64e9, unified: true }],
+}
+async function setup(
+  overrides: Partial<Parameters<typeof wireAtomicEngine>[0]> = {},
+  fixtureWeights = false,
+  draftArgs: Partial<Pick<typeof variant, 'mtp_args' | 'mtp_off_args'>> = {},
+  contextLimit = variant.quants[0]!.context_length
+) {
+  const data = await makeTmpDataFolder()
+  const build: Build = {
+    dir: data.root,
+    tag: release.tag,
+    backend_id: variant.target,
+    origin: 'downloaded',
+    installed_at_ms: 0,
+    published_at: null,
+    atomicRelease: release,
+    atomicVariant: fixtureWeights
+      ? {
+          ...variant,
+          ...draftArgs,
+          quants: [
+            {
+              ...variant.quants[0]!,
+              context_length: contextLimit,
+              weights: [{ size: gguf.length, sha256: createHash('sha256').update(gguf).digest('hex') }],
+            },
+          ],
+        }
+      : variant,
+  }
+  const engine = wireAtomicEngine({
+    layout: data.layout,
+    build: async () => build,
+    facts: async () => metal,
+    platform: 'darwin',
+    env: {},
+    settings: () => ({}),
+    claimGpu: async (_claim, _signal, granted) => granted?.(),
+    emit: () => {},
+    trustedHosts: [],
+    ...overrides,
+  })
+  return { data, ...engine }
+}
+
+it('keeps an unpublished engine visible on supported hardware and refuses an uninstalled release', async () => {
+  const { data, check, runtime } = await setup({ build: async () => undefined })
+  try {
+    expect(await check({})).toEqual({ supported_host: true, quants: [], models: [] })
+    await expect(runtime.load(id)).rejects.toMatchObject({ code: 'BINARY_NOT_FOUND' })
+  } finally {
+    await data.cleanup()
+  }
+})
+
+it.each([
+  {
+    mtp: undefined,
+    draftArgs: { mtp_args: ['--qwen4-mtp'], mtp_off_args: ['--no-draft'] },
+    flags: ['--qwen4-mtp'],
+  },
+  { mtp: true, draftArgs: { mtp_args: [], mtp_off_args: ['--no-draft'] }, flags: [] },
+  { mtp: false, draftArgs: { mtp_args: [], mtp_off_args: ['--no-draft'] }, flags: ['--no-draft'] },
+  { mtp: false, draftArgs: {}, flags: [] },
+])(
+  'starts native stdio with the draft policy of the installed build %j',
+  async ({ mtp, draftArgs, flags }) => {
+    const native = vi.fn(() => {
+      throw new Error('captured native launch')
+    })
+    const { data, runtime } = await setup({ native }, true, draftArgs)
+    try {
+      await data.writeModel(id, {}, { ggufBytes: gguf })
+      await expect(runtime.load(id, { overrides: { mtp } })).rejects.toThrow('captured native launch')
+      expect(native).toHaveBeenCalledWith(
+        expect.any(String),
+        ['--serve', '--model', expect.any(String), '--max-context', '8192', ...flags],
+        8192,
+        'darwin',
+        {},
+        undefined
+      )
+    } finally {
+      await runtime.shutdown()
+      await data.cleanup()
+    }
+  }
+)
+
+it.each([
+  { memoryGiB: 2, mtp: false, expected: 16384 },
+  { memoryGiB: 2.5, mtp: false, expected: 28416 },
+  { memoryGiB: 2.5, mtp: true, expected: 26112 },
+  { memoryGiB: 24, mtp: true, expected: 131072 },
+])('uses the advertised Auto context for the native load %j', async ({ memoryGiB, mtp, expected }) => {
+  const native = vi.fn(() => {
+    throw new Error('captured native launch')
+  })
+  const memoryBytes = memoryGiB * 1024 ** 3
+  const { data, check, runtime } = await setup(
+    {
+      native,
+      facts: async () => ({
+        ...metal,
+        ramBytes: memoryBytes,
+        devices: [{ ...metal.devices[0]!, memoryBytes }],
+      }),
+      settings: () => ({ context_length: 0, mtp }),
+    },
+    true,
+    {},
+    131072
+  )
+  try {
+    await data.writeModel(id, {}, { ggufBytes: gguf })
+    expect((await check({ model_id: id })).models[0]?.contextPlan).toMatchObject({
+      basis: 'unified',
+      recommendedCtx: expected,
+      maxCtx: expected,
+      trainedCtx: 131072,
+    })
+    await expect(runtime.load(id)).rejects.toThrow('captured native launch')
+    expect(native.mock.calls[0]).toEqual([
+      expect.any(String),
+      expect.arrayContaining(['--max-context', String(expected)]),
+      expected,
+      'darwin',
+      {},
+      undefined,
+    ])
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})
+
+it('rejects equal-sized replacement bytes before claiming the GPU or starting the executable', async () => {
+  const claimGpu = vi.fn()
+  const { data, runtime, check } = await setup({ claimGpu })
+  try {
+    await data.writeModel('Other/Model', {}, { ggufBytes: Buffer.from('weights') })
+    await data.writeModel(id, {}, { ggufBytes: Buffer.from('changed') })
+    expect((await check({})).models.map((m) => m.id)).toEqual([id])
+    await expect(runtime.load(id)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
+    expect(claimGpu).not.toHaveBeenCalled()
+  } finally {
+    await data.cleanup()
+  }
+})
+
+it('streams tool calls from native stdio through an authenticated session and unloads its process', async () => {
+  const xml = '<tool_call>\n<function=lookup>\n<parameter=n>\n42\n</parameter>\n</function>\n</tool_call>'
+  const tokens = [260, ...Buffer.from(xml.slice(11, -12)), 261, 257].join(',')
+  const { data, check, runtime } = await setup(
+    {
+      native: (_exe, args, context, platform) =>
+        new AtomicProcess(
+          process.execPath,
+          [resolve('test/fixtures/atomic-engine/native.cjs'), ...args],
+          context,
+          platform,
+          { ...process.env, FIXTURE_TOKENS: tokens }
+        ),
+    },
+    true
+  )
+  try {
+    await data.writeModel(id, {}, { ggufBytes: gguf })
+    expect((await check({ model_id: id })).models[0]?.capabilities).toMatchObject({
+      tools: true,
+      vision: false,
+      mtp: true,
+    })
+    const session = await runtime.load(id, { overrides: { context_length: 2048, mtp: true } })
+    expect((await check({ model_id: id })).models[0]).toMatchObject({ activeContextLength: 2048 })
+    const send = (stream: boolean) =>
+      fetch('http://127.0.0.1:' + session.port + '/v1/chat/completions', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + session.api_key },
+        body: JSON.stringify({
+          model: id,
+          stream,
+          reasoning_effort: 'none',
+          messages: [{ role: 'user', content: 'hi' }],
+          tools: [
+            {
+              type: 'function',
+              function: { name: 'lookup', parameters: { properties: { n: { type: 'integer' } } } },
+            },
+          ],
+        }),
+      })
+    const res = await send(true)
+    expect(res.status).toBe(200)
+    const sse = await res.text()
+    expect(sse).toContain('"name":"lookup"')
+    expect(sse).toContain('data: [DONE]')
+    const full = await (await send(false)).json()
+    expect(full).toMatchObject({
+      choices: [
+        {
+          finish_reason: 'tool_calls',
+          message: { tool_calls: [{ function: { name: 'lookup', arguments: '{"n":42}' } }] },
+        },
+      ],
+    })
+    expect(await runtime.unload(id)).toMatchObject({ success: true })
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})

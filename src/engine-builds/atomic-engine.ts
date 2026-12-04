@@ -1,0 +1,320 @@
+import { nativeLibraryEnv } from '../runtime/shared/index.js'
+import { execFile } from 'node:child_process'
+import { access, lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { promisify } from 'node:util'
+import { CORE_VERSION } from '../version.js'
+import type { StrataHostFacts } from '../runtime/strata/index.js'
+import type { Build, EngineDescriptor } from './engines.js'
+
+const repo = 'AtomicBot-ai/atomic-engine'
+const modelId = /^[a-zA-Z0-9_-][\w.-]*\/[a-zA-Z0-9_-][\w.-]*$/
+const targets = [
+  'macos-arm64-metal',
+  'windows-x86_64-cuda13',
+  'linux-x86_64-cuda13',
+  'windows-x86_64-cuda12',
+  'linux-x86_64-cuda12',
+]
+const stable = /^atomic-v(\d+)\.(\d+)\.(\d+)-r([1-9]\d*)$/
+const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const version = (v: unknown): v is string => typeof v === 'string' && /^\d+(?:\.\d+)*$/.test(v)
+const filePath = (v: unknown): v is string =>
+  typeof v === 'string' && v.split('/').every((s) => /^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(s))
+export interface AtomicFilePin {
+  size: number
+  sha256: string
+}
+interface Archive extends AtomicFilePin {
+  name: string
+}
+export interface AtomicQuant {
+  model_repo: string
+  model_id: string
+  weights: AtomicFilePin[]
+  context_length: number
+  resident_weight_bytes?: number
+  tools: boolean
+  reasoning: boolean
+  mtp: boolean
+}
+export interface AtomicVariant {
+  target: string
+  engine: Archive
+  executable: string
+  minimum_driver?: string
+  gpu_architectures: string[]
+  quants: AtomicQuant[]
+  args: string[]
+  mtp_args: string[]
+  mtp_off_args?: string[]
+}
+export interface AtomicRelease {
+  tag: string
+  minimum_core_version: string
+  adapter_version: number
+  variants: AtomicVariant[]
+}
+export interface AtomicManifest {
+  schema_version: 1
+  releases: AtomicRelease[]
+}
+
+function pin(v: unknown): v is AtomicFilePin {
+  return (
+    record(v) &&
+    Number.isSafeInteger(v.size) &&
+    Number(v.size) > 0 &&
+    typeof v.sha256 === 'string' &&
+    /^[a-f0-9]{64}$/.test(v.sha256)
+  )
+}
+function archive(v: unknown): v is Archive {
+  return record(v) && filePath(v.name) && !v.name.includes('/') && pin(v)
+}
+function validQuant(q: unknown) {
+  return (
+    record(q) &&
+    typeof q.model_id === 'string' &&
+    modelId.test(q.model_id) &&
+    typeof q.model_repo === 'string' &&
+    modelId.test(q.model_repo) &&
+    !['projectors', 'structured_output'].some((k) => k in q) &&
+    Array.isArray(q.weights) &&
+    q.weights.length > 0 &&
+    q.weights.every(pin) &&
+    (q.resident_weight_bytes === undefined ||
+      (Number.isSafeInteger(q.resident_weight_bytes) &&
+        Number(q.resident_weight_bytes) > 0 &&
+        Number(q.resident_weight_bytes) <= q.weights.reduce((sum, weight) => sum + weight.size, 0))) &&
+    Number.isSafeInteger(q.context_length) &&
+    Number(q.context_length) > 0 &&
+    ['tools', 'reasoning', 'mtp'].every((k) => typeof q[k] === 'boolean')
+  )
+}
+function argv(v: unknown): v is string[] {
+  return (
+    Array.isArray(v) &&
+    v.every(
+      (a) =>
+        typeof a === 'string' &&
+        !a.includes('\0') &&
+        (!/[{}]/.test(a) || ['{weights}', '{context}'].includes(a))
+    )
+  )
+}
+function validVariant(v: unknown) {
+  return (
+    record(v) &&
+    targets.includes(String(v.target)) &&
+    archive(v.engine) &&
+    filePath(v.executable) &&
+    (/\.(zip|tar\.gz)$/.test(v.engine.name) || v.engine.name === v.executable) &&
+    !['server', 'python', 'control_dir', 'server_version', 'vision_args', 'picture_reader'].some(
+      (k) => k in v
+    ) &&
+    Array.isArray(v.gpu_architectures) &&
+    v.gpu_architectures.length &&
+    v.gpu_architectures.every((a) => typeof a === 'string' && /^(apple-gpu|sm_\d+)$/.test(a)) &&
+    (v.target === targets[0] || version(v.minimum_driver)) &&
+    Array.isArray(v.quants) &&
+    v.quants.length &&
+    v.quants.every(validQuant) &&
+    new Set(v.quants.map((q) => q.model_id)).size === v.quants.length &&
+    argv(v.args) &&
+    v.args.includes('{weights}') &&
+    v.args.includes('{context}') &&
+    argv(v.mtp_args) &&
+    (v.mtp_off_args === undefined || argv(v.mtp_off_args))
+  )
+}
+export function atomicBuildKey(tag: string) {
+  return stable.exec(tag)?.slice(1).map(Number) ?? null
+}
+
+export function parseAtomicManifest(raw: unknown): AtomicManifest {
+  if (!record(raw) || raw.schema_version !== 1 || !Array.isArray(raw.releases))
+    throw new Error('Invalid Atomic Engine manifest.')
+  const releases: AtomicRelease[] = []
+  const tags = new Set<string>()
+  for (const r of raw.releases) {
+    if (
+      !record(r) ||
+      typeof r.tag !== 'string' ||
+      !stable.test(r.tag) ||
+      tags.has(r.tag) ||
+      !Number.isSafeInteger(r.adapter_version)
+    )
+      throw new Error('Invalid Atomic Engine release.')
+    tags.add(r.tag)
+    if (r.adapter_version !== 2) continue
+    if (typeof r.minimum_core_version !== 'string' || !/^\d+\.\d+\.\d+$/.test(r.minimum_core_version))
+      throw new Error('Invalid minimum Atomic Engine core version.')
+    if (compareVersion(r.minimum_core_version, CORE_VERSION) > 0) continue
+    if (
+      !Array.isArray(r.variants) ||
+      !r.variants.length ||
+      !r.variants.every(validVariant) ||
+      new Set(r.variants.map((v) => v.target)).size !== r.variants.length
+    )
+      throw new Error('Invalid Atomic Engine variant.')
+    releases.push({
+      tag: r.tag,
+      adapter_version: 2,
+      minimum_core_version: r.minimum_core_version,
+      variants: r.variants,
+    })
+  }
+  releases.sort((a, b) => compareVersion(b.tag, a.tag))
+  return { schema_version: 1, releases }
+}
+function compareVersion(a: string, b: string) {
+  const x = a.match(/\d+/g)?.map(Number) ?? [],
+    y = b.match(/\d+/g)?.map(Number) ?? []
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0)
+    if (d) return d
+  }
+  return 0
+}
+export function atomicDevice(v: AtomicVariant, h: StrataHostFacts) {
+  const metal = v.target === targets[0]
+  if (
+    metal
+      ? h.os !== 'macos' || h.arch !== 'arm64' || !h.osVersion || compareVersion(h.osVersion, '15') < 0
+      : h.arch !== 'x64' ||
+        !v.target.startsWith(h.os + '-x86_64-') ||
+        (h.os === 'linux' && (!h.glibcVersion || compareVersion(h.glibcVersion, '2.35') < 0))
+  )
+    return
+  return h.devices.find(
+    (d) =>
+      d.vendor === (metal ? 'apple' : 'nvidia') &&
+      v.gpu_architectures.includes(d.architecture ?? '') &&
+      (metal ||
+        (d.ordinal !== undefined &&
+          d.driverVersion &&
+          compareVersion(d.driverVersion, v.minimum_driver!) >= 0))
+  )
+}
+const run = promisify(execFile)
+export const atomicEngineDescriptor: EngineDescriptor<AtomicManifest> = {
+  release(m) {
+    const r = m.releases[0]
+    return r
+      ? { tag: r.tag, published_at: null, min_core_version: r.minimum_core_version, atomicRelease: r }
+      : null
+  },
+  async hostChoice(ctx, m) {
+    if (m?.releases.length && ctx.strataHardware) {
+      const host = await ctx.strataHardware()
+      for (const r of m.releases) {
+        const v = r.variants.find((v) => atomicDevice(v, host))
+        if (v)
+          return {
+            backend_id: v.target,
+            ladder: [v.target],
+            reason: null,
+            release: {
+              tag: r.tag,
+              published_at: null,
+              min_core_version: r.minimum_core_version,
+              atomicRelease: r,
+            },
+          }
+      }
+    }
+    return {
+      backend_id: null,
+      ladder: [],
+      reason: m?.releases.length
+        ? 'No Atomic Engine build supports this hardware.'
+        : 'Awaiting an Atomic Engine release.',
+    }
+  },
+  archives(m, id, selected) {
+    const r = selected?.atomicRelease ?? m.releases[0],
+      v = r?.variants.find((v) => v.target === id)
+    if (!v || !r) throw new Error('Missing Atomic Engine release variant.')
+    return [
+      {
+        ...v.engine,
+        ...(!/\.(zip|tar\.gz)$/.test(v.engine.name) ? { singleExecutable: true } : {}),
+        url: 'https://github.com/' + repo + '/releases/download/' + r.tag + '/' + v.engine.name,
+      },
+    ]
+  },
+  async probe(dir, ctx, id, selected, signal) {
+    const v = selected?.atomicRelease?.variants.find((v) => v.target === id)
+    if (!v) throw new Error('Missing Atomic Engine variant.')
+    const actual = await realpath(join(dir, v.executable))
+    if (relative(await realpath(dir), actual).startsWith('..') || !(await lstat(actual)).isFile())
+      throw new Error('Invalid Atomic Engine executable.')
+    await access(actual, constants.X_OK)
+    const probeEnvironment = await nativeLibraryEnv(actual, ctx.platform, ctx.env)
+    const help = await run(actual, ['--help'], {
+      cwd: dirname(join(dir, v.executable)),
+      timeout: 30000,
+      signal,
+      windowsHide: true,
+      env: probeEnvironment,
+    }).catch((error: NodeJS.ErrnoException & { stderr?: string }) => {
+      // The native CLI prints usage to stderr and exits with status 2 for --help.
+      if (Number(error.code) === 2) return { stdout: '', stderr: error.stderr ?? '' }
+      throw error
+    })
+    if (!/--serve\b/.test(help.stdout + help.stderr))
+      throw new Error('Atomic Engine does not advertise --serve.')
+  },
+  async record(dir, info) {
+    await writeFile(
+      join(dir, 'install.json'),
+      JSON.stringify({ release: info.atomicRelease, installed_at: info.installedAtMs }),
+      { flag: 'wx' }
+    )
+    await writeFile(join(dir, '.atomic-owned'), 'atomic-chat\n', { flag: 'wx' })
+  },
+  async builds(ctx) {
+    const builds: Build[] = []
+    for (const tag of await readdir(ctx.root, { withFileTypes: true }).catch(() => [])) {
+      if (!tag.isDirectory() || !stable.test(tag.name)) continue
+      for (const variant of await readdir(join(ctx.root, tag.name), { withFileTypes: true }).catch(
+        () => []
+      )) {
+        if (!variant.isDirectory() || !targets.includes(variant.name)) continue
+        const dir = join(ctx.root, tag.name, variant.name)
+        try {
+          if (!(await lstat(join(dir, '.atomic-owned'))).isFile()) continue
+          const row = JSON.parse(await readFile(join(dir, 'install.json'), 'utf8'))
+          const release = parseAtomicManifest({ schema_version: 1, releases: [row.release] }).releases[0]
+          const v = release?.variants.find((v) => v.target === variant.name)
+          if (!v || release?.tag !== tag.name || !Number.isSafeInteger(row.installed_at)) continue
+          builds.push({
+            tag: tag.name,
+            backend_id: v.target,
+            origin: 'downloaded',
+            dir,
+            installed_at_ms: row.installed_at,
+            published_at: null,
+            immutable_sha256: v.engine.sha256,
+            atomicVariant: v,
+            atomicRelease: release,
+            min_core_version: release.minimum_core_version,
+          })
+        } catch {
+          /* Ignore incomplete installations. */
+        }
+      }
+    }
+    if (builds.length && ctx.strataHardware) {
+      const host = await ctx.strataHardware()
+      for (const build of builds) build.atomicHostCompatible = !!atomicDevice(build.atomicVariant!, host)
+    }
+    return builds
+  },
+  active: (builds) =>
+    builds
+      .filter((build) => build.atomicHostCompatible !== false)
+      .sort((a, b) => compareVersion(b.tag, a.tag))[0],
+}

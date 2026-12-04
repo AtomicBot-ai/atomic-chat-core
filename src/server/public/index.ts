@@ -379,3 +379,5 @@ export function stoppedState(previous?: LocalApiServerState): LocalApiServerStat
     pid: null,
   }
 }
+export { requestAborted } from './exchange.js'
+export { contextLengthExceededError } from './errors.js'

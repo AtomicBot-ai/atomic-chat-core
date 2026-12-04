@@ -25,6 +25,7 @@ describe('engine lifecycle contracts', () => {
       'geniex',
       'fastflowlm',
       'strata',
+      'atomic-engine',
       'tensorrt-llm',
       'vllm',
       'sglang',
@@ -47,6 +48,7 @@ describe('engine lifecycle contracts', () => {
       'geniex',
       'fastflowlm',
       'strata',
+      'atomic-engine',
     ])
   })
 

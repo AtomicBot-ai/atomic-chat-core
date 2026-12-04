@@ -31,6 +31,7 @@ const FIXED_PROVIDERS: ReadonlySet<string> = new Set(['foundry-local', 'foundati
 const RESTART_PROVIDERS: ReadonlySet<string> = new Set([
   ...MANAGED_PROVIDER_IDS,
   'strata',
+  'atomic-engine',
   'fastflowlm',
   'geniex',
   'litert-lm',

@@ -1,3 +1,4 @@
+import { atomicBuildKey } from './atomic-engine.js'
 import { strataBuildKey } from './strata-manifest.js'
 /**
  * Which of two builds of one engine is newer (design D4). An "update" is only ever a strictly newer
@@ -63,6 +64,7 @@ const ORDER_KEYS: Record<EngineBuildId, (build: OrderedBuild) => readonly number
   'mlx': publishedKey,
   'foundry-local': publishedKey,
   'litert-lm': publishedKey,
+  'atomic-engine': (build) => atomicBuildKey(build.tag),
   'strata': (build) => strataBuildKey(build.tag),
   'fastflowlm': (build) => fastFlowLmBuildKey(build.tag),
   'geniex': publishedKey,

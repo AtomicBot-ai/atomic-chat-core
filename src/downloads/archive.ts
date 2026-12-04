@@ -33,6 +33,10 @@ export async function extractArchive(
         ? {
             strict: true,
             filter: (name, entry) => {
+              // tar -C package -czf archive . emits ./ and prefixes every member with ./.
+              const member = name.replace(/^(?:\.\/)+/, '')
+              if ((member === '' || member === '.') && 'type' in entry && entry.type === 'Directory')
+                return false
               if (
                 !('type' in entry) ||
                 (entry.type !== 'File' &&
@@ -44,7 +48,7 @@ export async function extractArchive(
                     safeEngineMember(entry.linkpath) &&
                     !entry.linkpath.includes('/')
                   )) ||
-                !safeEngineMember(name)
+                !safeEngineMember(member)
               ) {
                 invalid = name
                 return false

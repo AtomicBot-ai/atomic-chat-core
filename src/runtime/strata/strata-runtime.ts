@@ -29,11 +29,12 @@ export interface StrataRuntimeLaunch {
   logPath?: string
   timeoutMs: number
   owner: Pick<StrataOwnedControl, 'start' | 'status' | 'stop'>
-  httpHealthFailure(status: StrataControlStatus, signal: AbortSignal): Promise<string | undefined>
+  httpHealthFailure?(status: StrataControlStatus, signal: AbortSignal): Promise<string | undefined>
   expose(): Promise<Endpoint>
   policy?: SessionRoutePolicy
 }
 interface Options {
+  provider?: 'strata' | 'atomic-engine'
   guardLoad?: (modelId: string, work: () => Promise<SessionInfo>) => Promise<SessionInfo>
   stopPreparations?: () => Promise<void>
   buildClaims?: () => string[]
@@ -63,8 +64,8 @@ interface Pending {
   abort: AbortController
   result: Promise<SessionInfo>
 }
-const busy = () =>
-  new AtomicCoreError('GPU_BUSY', 'Strata process exit is unconfirmed. The selected GPU is still held.')
+const busy = (engine: string) =>
+  new AtomicCoreError('GPU_BUSY', `${engine} process exit is unconfirmed. The selected GPU is still held.`)
 const healthFailureLimit = 3
 
 function controlFailure(reason: string, detail?: unknown): string {
@@ -74,7 +75,7 @@ function controlFailure(reason: string, detail?: unknown): string {
     : reason
 }
 
-async function startupMemoryError(logPath: string): Promise<AtomicCoreError | undefined> {
+async function startupMemoryError(logPath: string, engine: string): Promise<AtomicCoreError | undefined> {
   const file = await open(logPath, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0))
   try {
     const stat = await file.stat()
@@ -88,7 +89,7 @@ async function startupMemoryError(logPath: string): Promise<AtomicCoreError | un
     const amounts = /\b(\d{1,9}) MiB needed, (\d{1,9}) MiB free\b/i.exec(vram ?? '')
     return new AtomicCoreError(
       'OUT_OF_MEMORY',
-      'Strata ran out of GPU memory while loading the model.',
+      `${engine} ran out of GPU memory while loading the model.`,
       amounts ? `${amounts[1]} MiB needed, ${amounts[2]} MiB free.` : undefined
     )
   } finally {
@@ -103,6 +104,10 @@ export class StrataRuntime implements LocalRuntime {
   private readonly close = new AbortController()
 
   constructor(private readonly options: Options) {}
+
+  private get name() {
+    return this.options.provider === 'atomic-engine' ? 'Atomic Engine' : 'Strata'
+  }
 
   list(): SessionInfo[] {
     return [...this.held.values()].flatMap((row) => (row.session ? [{ ...row.session }] : []))
@@ -149,16 +154,17 @@ export class StrataRuntime implements LocalRuntime {
         ]),
       ],
       activate: async (dir, replaced) => {
-        if (this.options.retained?.().length || this.options.buildClaims?.().length) throw busy()
+        if (this.options.retained?.().length || this.options.buildClaims?.().length) throw busy(this.name)
         for (const [id, row] of this.held) {
-          if ((row.launch.build !== dir || replaced) && !(await this.stop(id, row))) throw busy()
+          if ((row.launch.build !== dir || replaced) && !(await this.stop(id, row))) throw busy(this.name)
         }
       },
     }
   }
 
   async load(modelId: string, opts: LocalLoadOptions = {}): Promise<SessionInfo> {
-    if (this.close.signal.aborted) throw new AtomicCoreError('CORE_NOT_RUNNING', 'Strata is shutting down.')
+    if (this.close.signal.aborted)
+      throw new AtomicCoreError('CORE_NOT_RUNNING', `${this.name} is shutting down.`)
     if (opts.signal?.aborted) throw loadCancelledError()
     const session = this.findSession(modelId)
     if (session) return session
@@ -188,7 +194,7 @@ export class StrataRuntime implements LocalRuntime {
 
   private async start(modelId: string, opts: LocalLoadOptions, cancel: AbortSignal): Promise<SessionInfo> {
     if (this.held.has(modelId) || this.options.retained?.().some((row) => row.modelId === modelId))
-      throw busy()
+      throw busy(this.name)
     const signals = [cancel, this.close.signal, ...(opts.signal ? [opts.signal] : [])]
     const signal = AbortSignal.any(signals)
     const generation = randomBytes(16).toString('hex')
@@ -198,7 +204,7 @@ export class StrataRuntime implements LocalRuntime {
       if (opts.isEmbedding || opts.exePath || opts.port !== undefined)
         throw new AtomicCoreError(
           'INVALID_ARGUMENT',
-          'Strata requires its packaged chat runtime and private ports.'
+          `${this.name} requires its packaged chat runtime and private ports.`
         )
       const launch = await this.options.prepare(modelId, generation, opts, signal)
       signal.throwIfAborted()
@@ -230,7 +236,7 @@ export class StrataRuntime implements LocalRuntime {
           if (
             status.state === 'ready' &&
             status.hostPid &&
-            !(await launch.httpHealthFailure(status, startup))
+            !(await launch.httpHealthFailure?.(status, startup))
           ) {
             startup.throwIfAborted()
             active.endpoint = await launch.expose()
@@ -246,23 +252,26 @@ export class StrataRuntime implements LocalRuntime {
             }
             active.session = session
             occupancy.state = 'ready'
-            this.options.emit?.('session:started', { ...session, provider: 'strata' })
+            this.options.emit?.('session:started', {
+              ...session,
+              provider: this.options.provider ?? 'strata',
+            })
             const monitor = new AbortController()
             active.monitor = monitor
             void this.monitor(modelId, active, status.instanceId, monitor.signal)
             return session
           }
           if (status.state !== 'ready' && status.state !== 'starting')
-            throw new AtomicCoreError('MODEL_LOAD_FAILED', 'Strata stopped before the model was ready.')
+            throw new AtomicCoreError('MODEL_LOAD_FAILED', `${this.name} stopped before the model was ready.`)
           await sleep(this.options.pollMs ?? 350, undefined, { signal: startup })
         }
         startup.throwIfAborted()
-        throw new AtomicCoreError('MODEL_LOAD_FAILED', 'Strata did not report readiness.')
+        throw new AtomicCoreError('MODEL_LOAD_FAILED', `${this.name} did not report readiness.`)
       } catch (error) {
         if (deadline.aborted && !signal.aborted)
           throw new AtomicCoreError(
             'MODEL_LOAD_TIMED_OUT',
-            'Strata did not become ready within its load timeout.'
+            `${this.name} did not become ready within its load timeout.`
           )
         if (
           !startup.aborted &&
@@ -270,15 +279,16 @@ export class StrataRuntime implements LocalRuntime {
           error instanceof AtomicCoreError &&
           error.code === 'MODEL_LOAD_FAILED'
         ) {
-          const memoryError = await startupMemoryError(launch.logPath).catch(() => undefined)
+          const memoryError = await startupMemoryError(launch.logPath, this.name).catch(() => undefined)
           if (memoryError) throw memoryError
         }
         throw error
       }
     } catch (error) {
-      if (row && !(await this.stop(modelId, row))) throw busy()
+      if (row && !(await this.stop(modelId, row))) throw busy(this.name)
       if (cancel.aborted || opts.signal?.aborted) throw loadCancelledError()
-      if (this.close.signal.aborted) throw new AtomicCoreError('CORE_NOT_RUNNING', 'Strata is shutting down.')
+      if (this.close.signal.aborted)
+        throw new AtomicCoreError('CORE_NOT_RUNNING', `${this.name} is shutting down.`)
       throw error
     }
   }
@@ -290,13 +300,13 @@ export class StrataRuntime implements LocalRuntime {
     } catch (error) {
       return error instanceof AtomicCoreError
         ? controlFailure(error.message, error.details)
-        : 'Strata Control status check failed.'
+        : `${this.name} Control status check failed.`
     }
     if (signal.aborted) return
     if (status.state !== 'ready')
-      return controlFailure(`Strata Control reported ${status.state}.`, status.error)
-    if (status.instanceId !== instanceId) return 'Strata Control instance ID did not match.'
-    return row.launch.httpHealthFailure(status, signal)
+      return controlFailure(`${this.name} Control reported ${status.state}.`, status.error)
+    if (status.instanceId !== instanceId) return `${this.name} Control instance ID did not match.`
+    return row.launch.httpHealthFailure?.(status, signal)
   }
 
   private async monitor(modelId: string, row: Held, instanceId: string | undefined, signal: AbortSignal) {
@@ -311,18 +321,21 @@ export class StrataRuntime implements LocalRuntime {
       if (signal.aborted || !row.session) return
       if (!failure) {
         if (failures)
-          this.options.log?.('info', `Strata ${modelId} health check recovered after ${failures} failure(s).`)
+          this.options.log?.(
+            'info',
+            `${this.name} ${modelId} health check recovered after ${failures} failure(s).`
+          )
         failures = 0
         continue
       }
       failures++
-      const message = `Strata ${modelId} health check ${failures}/${healthFailureLimit} failed. ${failure}`
+      const message = `${this.name} ${modelId} health check ${failures}/${healthFailureLimit} failed. ${failure}`
       this.options.log?.('warn', message)
       if (failures < healthFailureLimit) continue
       const pid = row.session.pid
       delete row.session
       this.options.emit?.('session:died', {
-        provider: 'strata',
+        provider: this.options.provider ?? 'strata',
         model_id: modelId,
         pid,
         exit_code: null,
@@ -344,11 +357,11 @@ export class StrataRuntime implements LocalRuntime {
     if (this.options.retained?.().some((entry) => entry.modelId === modelId)) {
       await this.options.reconcileRetained?.(modelId).catch(() => {})
       if (this.options.retained?.().some((entry) => entry.modelId === modelId))
-        return { success: false, error: busy().message }
+        return { success: false, error: busy(this.name).message }
     }
     return !row || (await this.stop(modelId, row))
       ? { success: true }
-      : { success: false, error: busy().message }
+      : { success: false, error: busy(this.name).message }
   }
 
   private stop(modelId: string, row: Held): Promise<boolean> {
@@ -365,7 +378,11 @@ export class StrataRuntime implements LocalRuntime {
       }
       delete row.endpoint
       if (session)
-        this.options.emit?.('session:unloaded', { provider: 'strata', model_id: modelId, pid: session.pid })
+        this.options.emit?.('session:unloaded', {
+          provider: this.options.provider ?? 'strata',
+          model_id: modelId,
+          pid: session.pid,
+        })
       if (!(await row.launch.owner.stop().catch(() => false))) {
         row.occupancy.state = 'stop-unconfirmed'
         return false
@@ -387,7 +404,7 @@ export class StrataRuntime implements LocalRuntime {
 
   async recreateSession(modelId: string) {
     if (!this.findSession(modelId)) return { ok: false as const, reason: 'not-loaded' as const }
-    if (!(await this.unload(modelId)).success) throw busy()
+    if (!(await this.unload(modelId)).success) throw busy(this.name)
     return { ok: true as const, session: await this.load(modelId) }
   }
 

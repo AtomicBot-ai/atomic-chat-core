@@ -62,7 +62,22 @@ export async function serveCommand(argv: string[], io: CliIo): Promise<number> {
   const provider = serveProvider(values.provider)
   if (provider === 'mlx' || provider === 'foundation-models')
     return serveSidecar(provider, values, positionals, layout, io)
-  const registry = new ModelRegistry(layout, LOCAL_PROVIDER)
+  if (
+    provider === 'atomic-engine' &&
+    (!positionals[0] ||
+      values.bin ||
+      values['model-path'] ||
+      values.mmproj ||
+      values.embedding ||
+      values.threads ||
+      values.fit ||
+      values['n-gpu-layers'])
+  )
+    throw new AtomicCoreError(
+      'INVALID_ARGUMENT',
+      'Atomic Engine serves an installed model ID with its pinned build and model files.'
+    )
+  const registry = new ModelRegistry(layout, provider)
   const modelPath = pathValue(values['model-path'], io.cwd)
   const mmprojPath = pathValue(values.mmproj, io.cwd)
   const exePath = pathValue(values.bin, io.cwd)
@@ -127,7 +142,7 @@ export async function serveCommand(argv: string[], io: CliIo): Promise<number> {
         ...(values.host ? { host: values.host } : {}),
         ...(values['api-key'] ? { api_key: values['api-key'] } : {}),
       })
-      session = await client.loadModel(LOCAL_PROVIDER, modelId, {
+      session = await client.loadModel(provider, modelId, {
         isEmbedding: values.embedding === true,
         ...(exePath
           ? { exePath, versionBackend: versionBackendFromBinPath(exePath) ?? 'cli/llama-server' }
@@ -137,8 +152,16 @@ export async function serveCommand(argv: string[], io: CliIo): Promise<number> {
         timeoutSecs,
         ...(logPath ? { logPath } : {}),
         verbose,
-        overrides,
+        overrides:
+          provider === 'atomic-engine' ? (values['ctx-size'] ? { context_length: ctxSize } : {}) : overrides,
       })
+      if (provider === 'atomic-engine') {
+        const selection = await client.serverSelection()
+        await client.setServerSelection([
+          ...selection.models.filter((row) => row.model !== modelId),
+          { model: modelId, provider },
+        ])
+      }
     } finally {
       eventAbort.abort()
     }
@@ -154,7 +177,12 @@ export async function serveCommand(argv: string[], io: CliIo): Promise<number> {
   })
 }
 
-const SERVE_PROVIDERS: readonly LocalProviderId[] = ['llamacpp-upstream', 'mlx', 'foundation-models']
+const SERVE_PROVIDERS: readonly LocalProviderId[] = [
+  'llamacpp-upstream',
+  'mlx',
+  'foundation-models',
+  'atomic-engine',
+]
 
 function serveProvider(value: unknown): LocalProviderId {
   if (value === undefined) return LOCAL_PROVIDER
