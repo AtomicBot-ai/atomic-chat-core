@@ -19,6 +19,7 @@ export const ENGINE_BUILD_IDS = [
   'geniex',
   'fastflowlm',
   'strata',
+  'atomic-engine',
   'audio-cpp',
 ] as const
 export type EngineBuildId = (typeof ENGINE_BUILD_IDS)[number]

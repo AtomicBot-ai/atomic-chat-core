@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "releases": [
+    {
+      "tag": "atomic-v0.1.0-r1",
+      "adapter_version": 2,
+      "variants": [
+        {
+          "target": "macos-arm64-metal",
+          "engine": {
+            "name": "metal.tar.gz",
+            "size": 6,
+            "sha256": "bef32d2c315a289576f2a6828d27edb16bb316a4d85c271f2d794045f3ea668d"
+          },
+          "executable": "native/strata-poly",
+          "gpu_architectures": [
+            "apple-gpu"
+          ],
+          "quants": [
+            {
+              "model_id": "AtomicChat/Qwen4-35B-A3B-AD-Q4_K_M",
+              "weights": [
+                {
+                  "size": 7,
+                  "sha256": "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c"
+                }
+              ],
+              "context_length": 8192,
+              "tools": true,
+              "reasoning": true,
+              "mtp": true,
+              "model_repo": "AtomicChat/Qwen4-35B-A3B-GGUF"
+            }
+          ],
+          "args": [
+            "--model",
+            "{weights}",
+            "--max-context",
+            "{context}"
+          ],
+          "mtp_args": [
+            "--qwen4-mtp",
+            "--window",
+            "2"
+          ]
+        }
+      ],
+      "minimum_core_version": "0.24.15"
+    }
+  ]
+}

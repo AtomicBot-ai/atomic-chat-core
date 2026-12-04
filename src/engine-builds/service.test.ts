@@ -1,3 +1,5 @@
+import atomicFixture from '../../test/fixtures/atomic-engine/manifest.json' with { type: 'json' }
+import { parseAtomicManifest, type AtomicManifest } from './atomic-engine.js'
 import strataFixture from '../../test/fixtures/strata/manifest.json' with { type: 'json' }
 import { parseStrataManifest } from './strata-manifest.js'
 import { writeStrataBuild } from './strata-install.js'
@@ -170,6 +172,7 @@ function harness(
   opts: {
     strataHardware?: () => Promise<StrataHostFacts>
     strataProbe?: (dir: string) => Promise<void>
+    atomicProbe?: (dir: string) => Promise<void>
     facts?: typeof LINUX_VULKAN | typeof MAC_ARM
     space?: number
     resourcesDir?: string
@@ -188,6 +191,7 @@ function harness(
     'mlx': ManifestRead<MlxManifest>
     'foundry-local': ManifestRead<FoundryLocalManifest>
     'litert-lm': ManifestRead<LiteRtLmManifest>
+    'atomic-engine': ManifestRead<AtomicManifest>
     'strata': ManifestRead<StrataManifest>
     'fastflowlm': ManifestRead<FastFlowLmManifest>
     'geniex': ManifestRead<GeniexManifest>
@@ -197,6 +201,7 @@ function harness(
     'mlx': { manifest: null, source: null, fetched_at: null, error: 'offline' },
     'foundry-local': { manifest: null, source: null, fetched_at: null, error: 'offline' },
     'litert-lm': { manifest: null, source: null, fetched_at: null, error: 'offline' },
+    'atomic-engine': { manifest: null, source: null, fetched_at: null, error: 'offline' },
     'strata': { manifest: null, source: null, fetched_at: null, error: 'offline' },
     'fastflowlm': { manifest: null, source: null, fetched_at: null, error: 'offline' },
     'geniex': { manifest: null, source: null, fetched_at: null, error: 'offline' },
@@ -209,6 +214,7 @@ function harness(
     const url = String(input)
       .replace('https://github.com/AtomicBot-ai/atomic-chat-core/releases/download', server.url('/releases'))
       .replace(MIRROR, server.url('/releases'))
+      .replace('https://github.com/AtomicBot-ai/atomic-engine/releases/download', server.url('/releases'))
       .replace('https://github.com/AtomicBot-ai/mlx-vlm/releases/download', server.url('/releases'))
       .replace('https://github.com/microsoft/foundry-local/releases/download', server.url('/releases'))
       .replace('https://github.com/0xShug0/audio.cpp/releases/download', server.url('/releases'))
@@ -232,6 +238,7 @@ function harness(
     'mlx': new FakeHost(),
     'foundry-local': new FakeHost(),
     'litert-lm': new FakeHost(),
+    'atomic-engine': new FakeHost(),
     'strata': new FakeHost(),
     'fastflowlm': new FakeHost(),
     'geniex': new FakeHost(),
@@ -246,6 +253,7 @@ function harness(
       'mlx': data.layout.provider('mlx').backendsDir,
       'foundry-local': FOUNDRY_ROOT(),
       'litert-lm': LITERT_ROOT(),
+      'atomic-engine': data.layout.provider('atomic-engine').backendsDir,
       'strata': data.layout.provider('strata').backendsDir,
       'fastflowlm': data.layout.provider('fastflowlm').backendsDir,
       'geniex': GENIEX_ROOT(),
@@ -263,6 +271,7 @@ function harness(
       'mlx': { read: async () => manifests.mlx },
       'foundry-local': { read: async () => manifests['foundry-local'] },
       'litert-lm': { read: async () => manifests['litert-lm'] },
+      'atomic-engine': { read: async () => manifests['atomic-engine'] },
       'strata': { read: async () => manifests.strata },
       'fastflowlm': { read: async () => manifests.fastflowlm },
       'geniex': { read: async () => manifests.geniex },
@@ -287,6 +296,7 @@ function harness(
       ...(opts.geniexProbe ? { geniex: opts.geniexProbe } : {}),
     },
     probe: {
+      ...(opts.atomicProbe ? { 'atomic-engine': opts.atomicProbe } : {}),
       ...(opts.strataProbe ? { strata: opts.strataProbe } : {}),
       ...(opts.liteRtLmProbe ? { 'litert-lm': opts.liteRtLmProbe } : {}),
     },
@@ -2448,4 +2458,48 @@ it('reserves Strata task IDs across engines until the installation finishes', as
     release()
     await rejected
   }
+})
+
+it('installs the Atomic Engine executable, preserves the active build on a bad update and then activates a qualified rebuild', async () => {
+  const h = harness({
+    strataHardware: async () => ({
+      os: 'macos',
+      arch: 'arm64',
+      osVersion: '15.1',
+      ramBytes: 64e9,
+      devices: [
+        { id: 'apple:0', vendor: 'apple', architecture: 'apple-gpu', memoryBytes: 64e9, unified: true },
+      ],
+    }),
+    atomicProbe: async (dir) => {
+      expect(await readFile(join(dir, 'strata-poly'), 'utf8')).toContain('native')
+    },
+  })
+  const native = Buffer.from('native')
+  function publish(tag: string, bad = false) {
+    const manifest = parseAtomicManifest(structuredClone(atomicFixture))
+    const release = manifest.releases[0]!,
+      variant = release.variants[0]!
+    release.tag = tag
+    variant.executable = 'strata-poly'
+    variant.engine = { name: variant.executable, size: native.length, sha256: sha(native) }
+    serve(tag, { native: { name: variant.engine.name, body: bad ? Buffer.from('broken') : native } })
+    h.manifests['atomic-engine'] = { manifest, source: 'remote', fetched_at: 1, error: null }
+  }
+  const first = 'atomic-v0.1.0-r1',
+    next = 'atomic-v0.1.0-r2'
+  publish(first)
+  expect(await h.service.install('atomic-engine', { task_id: 'first' })).toMatchObject({ installed: true })
+  publish(next, true)
+  expect(await h.service.checkUpdates('atomic-engine')).toMatchObject({
+    update_needed: true,
+    target: { tag: next },
+  })
+  await expect(h.service.install('atomic-engine', { task_id: 'bad-update' })).rejects.toThrow()
+  expect((await h.service.activeBuild('atomic-engine'))?.tag).toBe(first)
+  publish(next)
+  expect(await h.service.install('atomic-engine', { task_id: 'retry-update' })).toMatchObject({
+    installed: true,
+  })
+  expect((await h.service.activeBuild('atomic-engine'))?.tag).toBe(next)
 })

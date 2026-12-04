@@ -15,3 +15,6 @@ export * from './strata-manifest.js'
 
 export { readStrataBuilds, verifyStrataBundle } from './strata-install.js'
 export type { Build } from './engines.js'
+
+export { atomicDevice, parseAtomicManifest, atomicEngineDescriptor } from './atomic-engine.js'
+export type { AtomicVariant, AtomicQuant, AtomicFilePin } from './atomic-engine.js'

@@ -36,6 +36,7 @@ export type LocalProviderId =
   | 'geniex'
   | 'fastflowlm'
   | 'strata'
+  | 'atomic-engine'
   | ManagedProviderId
 
 /**

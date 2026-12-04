@@ -10,7 +10,7 @@
  * nobody removed.
  */
 
-import { mkdir, rename, rm, stat } from 'node:fs/promises'
+import { chmod, mkdir, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { AtomicCoreError } from '../contracts/index.js'
 import type { ProxyConfig } from '../contracts/index.js'
@@ -27,6 +27,7 @@ export interface BuildArchive {
   sha256: string
   size: number
   /** Exact expanded payload when the manifest supplies it. */
+  singleExecutable?: boolean
   unpackedBytes?: number
 }
 
@@ -95,7 +96,14 @@ export async function installStaged(plan: StagedInstall): Promise<{ replaced: bo
     await plan.downloader.download(plan.taskId, items).catch((error: unknown) => {
       throw downloadError(error)
     })
-    for (const item of items)
+    for (const [i, item] of items.entries()) {
+      const asset = plan.archives[i]!
+      if (asset.singleExecutable) {
+        const exe = join(staging, asset.name)
+        await rename(item.save_path, exe)
+        await chmod(exe, 0o755)
+        continue
+      }
       await extractArchive(item.save_path, staging, plan.regularFilesOnly).catch((error: unknown) => {
         throw new AtomicCoreError(
           'ENGINE_INSTALL_FAILED',
@@ -104,6 +112,7 @@ export async function installStaged(plan: StagedInstall): Promise<{ replaced: bo
           { cause: error }
         )
       })
+    }
     await rm(downloads, { recursive: true, force: true })
     plan.signal?.throwIfAborted()
     await plan.verify(staging)

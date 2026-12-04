@@ -288,6 +288,7 @@ export function dataLayout(root: string): DataLayout {
             modelsDir: join(root, MODELS_ROOT, 'models'),
           }
         case 'llamacpp-upstream':
+        case 'atomic-engine':
         case 'atomic-prism':
           return {
             root: providerRoot,

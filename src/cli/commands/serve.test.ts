@@ -1,3 +1,4 @@
+import { CoreClient } from '../../client/index.js'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { writeFakeSidecarBinary } from '../../../test/helpers/fake-sidecar-server.js'
@@ -89,7 +90,7 @@ describe('serve --provider mlx|foundation-models', () => {
   it('refuses an unknown provider and a Foundation Models serve without its server', async () => {
     await expect(serveCommand(['--provider', 'ollama', ...folder()], io())).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
-      message: '--provider must be one of: llamacpp-upstream, mlx, foundation-models.',
+      message: '--provider must be one of: llamacpp-upstream, mlx, foundation-models, atomic-engine.',
     })
     await expect(serveCommand(['--provider', 'foundation-models', ...folder()], io())).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
@@ -182,5 +183,51 @@ describe('serve attach options', () => {
     expect(options).toMatchObject({ layout: data.layout, clientName: 'atomic-chat-core serve', launch: true })
     options.log('client heartbeat failed')
     expect(out.err).toEqual(['client heartbeat failed\n'])
+  })
+})
+
+describe('serve --provider atomic-engine', () => {
+  it('refuses flags that bypass a qualified engine or GGUF', async () => {
+    await expect(
+      serveCommand(['--provider', 'atomic-engine', 'qwen', '--bin', '/tmp/unqualified', ...folder()], io())
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    await expect(serveCommand(['--provider', 'atomic-engine', ...folder()], io())).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+    })
+  })
+  it('selects only the requested engine and preserves selections for other IDs', async () => {
+    const core = await AtomicCore.create({ dataFolder: data.root, controlPort: 0 })
+    cores.push(core)
+    const model = 'AtomicChat/Qwen4-35B-A3B-AD-Q4_K_M'
+    await data.writeModel(model)
+    const load = vi.spyOn(core.runtime('atomic-engine'), 'load').mockResolvedValue({
+      model_id: model,
+      model_path: 'fixture.gguf',
+      is_embedding: false,
+      pid: 1,
+      port: 1234,
+      api_key: 'fixture',
+    })
+    const client = new CoreClient({ baseUrl: core.control.url, token: core.controlToken })
+    await client.setServerSelection([
+      { model: 'other', provider: 'llamacpp-upstream' },
+      { model, provider: 'llamacpp' },
+    ])
+    for (const args of [[], ['--ctx-size', '4096']]) {
+      await serveCommand(
+        ['--provider', 'atomic-engine', model, '--port', '0', '--json', ...args, ...folder()],
+        io()
+      )
+      expect(load).toHaveBeenLastCalledWith(
+        model,
+        expect.objectContaining({ overrides: args.length ? { context_length: 4096 } : {} })
+      )
+    }
+    expect((await client.serverSelection()).models).toEqual(
+      expect.arrayContaining([
+        { model: 'other', provider: 'llamacpp-upstream' },
+        { model, provider: 'atomic-engine' },
+      ])
+    )
   })
 })

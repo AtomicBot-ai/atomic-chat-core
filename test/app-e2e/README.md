@@ -66,3 +66,14 @@ With the two staging binaries and the same Qwen3 fixture, dismiss and reopen pre
 ## Local LoRA import
 
 During desktop release verification, open Hub → LoRA from the settings of an installed upstream chat model. Pick a GGUF adapter, confirm the preselected installation, and verify that the adapter appears in its choices while the existing session continues. Select it explicitly and send a message. Repeat with a diffusion safetensors adapter for an installed image or video base. Restart the app, remove the adapter from Downloads, and verify that the original file is still present.
+
+## Atomic Engine and the Qwen4 GGUF card
+
+At pre-release verification, point the app at a qualified Atomic Engine build and
+the canonical Qwen4 card. Verify the empty-manifest state first. Install the
+matching Metal or CUDA build and one supported quant, start a chat from the
+Atomic Engine filter, and reopen it. The selected provider must remain
+`atomic-engine` even if llama.cpp lists the same GGUF. Check streaming and the
+features marked for this quant, including a tool call in Agent mode when
+supported. Confirm a second build is offered through engine settings and the
+same weights remain available after updating. Repeat on each qualified target.

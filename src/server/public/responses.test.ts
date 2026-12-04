@@ -201,3 +201,18 @@ describe('/responses', () => {
     expect([res.status, await res.text()]).toEqual([503, 'loading model'])
   })
 })
+
+it('returns unavailable for an explicit Atomic Engine selection when only llama.cpp serves the same ID', async () => {
+  const publicServer = await startPublic({
+    sessions: [localSession(await closedPort(), { modelId: 'qwen' })],
+    selection: () => new Map([['qwen', 'atomic-engine']]),
+  })
+  for (const [path, body] of [
+    ['/responses', { model: 'qwen', input: 'hi' }],
+    ['/chat/completions', { model: 'qwen', messages: [{ role: 'user', content: 'hi' }] }],
+  ] as const) {
+    const result = await postJson(publicServer, path, body)
+    expect(result.status).toBe(503)
+    expect(await result.text()).toContain('atomic-engine')
+  }
+})

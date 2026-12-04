@@ -185,3 +185,70 @@ Linux built-in runtime memory preparation has focused policy/coordinator/executo
 **Partial:** sysfs parser and Linux probe tests cover documented APU GC versions, GTT measurement, the physical-RAM cap, discrete-GPU exclusion and malformed facts. Selector tests require both an available stock ROCm archive and HIP runtime; absent prerequisites fall through to Vulkan. Model-fit regression tests prevent counting shared RAM twice or promising full GPU residency from GTT alone. The compiled core hardware e2e carries `shared_memory` through the control API.
 
 On physical Radeon 860M / gfx1152 under Arch, the compiled atc embedding this core reported 512 MiB reserved VRAM and 15,606 MiB shared memory. Its real terminal onboarding offered uninstalled FastFlowLM and stock llama.cpp b12019 / linux-vulkan-x64; the preview remained without engines or models. No HIP runtime or published Linux ROCm mirror asset was present, so native ROCm inference and from-zero ROCm installation remain unverified.
+
+### Atomic Engine
+
+The qualified-release installer and session gateway have fixture coverage for a
+failed update, shared GGUF digest checks, provider-specific routing, streaming
+tool calls, cancellation and native process shutdown. See
+[src/engine-builds/service.test.ts](../src/engine-builds/service.test.ts) and
+[src/core/atomic-engine.test.ts](../src/core/atomic-engine.test.ts).
+
+On 2026-12-04 the compiled macOS app core installed the Metal archive from the
+public [atomic-v0.1.66-r1 release](https://github.com/AtomicBot-ai/atomic-engine/releases/tag/atomic-v0.1.66-r1).
+The five archive sizes and SHA-256 digests matched GitHub and the release
+manifest. All five passed the core's archive extractor, and their component
+files matched the embedded checksums. The Metal binary passed Developer ID
+verification. Its archive SHA-256 is `495057a23e6e320654ea9b30cc36c96588f25681d6055faadc6fa50b737d657c`.
+
+On an M4 Pro with 24 GiB, the app core loaded the catalog's `AD-IQ2_XS`
+Qwen4 GGUF at 4096 tokens. The session listed the model, streamed `BLUE`,
+returned `4` with separate reasoning, and emitted the requested
+`get_weather` function call with `London` as its city. The same streaming
+request passed with MTP enabled after unloading and reloading the engine.
+Both native processes exited on unload. The QA binaries identify as 0.24.16,
+the compatibility floor reserved for a core release containing the adapter.
+
+On Windows, the app core downloaded the CUDA 13 zip and ran the same checks
+on an NVIDIA GeForce RTX 5090 Laptop GPU (`sm_120`, driver 617.14, 24 GiB).
+On the same GPU, Ubuntu 26.04.1 LTS under WSL2 (glibc 2.43) installed the
+Linux CUDA 13 tarball and read the same GGUF from the Windows volume. Both
+systems passed the streaming, reasoning, tool-call, MTP reload and process-exit
+checks at 4096 tokens. The Windows and Linux CUDA 12 archives omit the Qwen4
+executable.
+
+On the same M4 Pro, a local build of `atomic-v0.1.66-r2` at
+`d4e2ec90f87d777a64dcc22fd2f2c6f2330edfb8` ran the IQ2_XS model with the
+shorter Metal arguments. With MTP both on and off, native stdio reached READY
+at 4096 tokens and emitted eight tokens and DONE. Through the development
+core, the model streamed `BLUE`, returned separate reasoning and an answer
+of `4`, called `get_weather` for London and streamed again after reloading
+with MTP enabled. This check used the locally compiled executable. At a
+131,072-token window it also processed 16,400 input tokens and generated
+two output tokens. The signed r1 Metal binary advertised the same window
+and completed a short request.
+
+The final r2 Metal archive has SHA-256
+`772c9fec9a1be9246185db21e56c1148d326afcc52532ab7ad71a74fc9b31a86`.
+The installed executable passed macOS Developer ID verification. On the
+24 GiB M4 Pro, the core recommended 131,072 tokens for IQ2_XS in Auto and
+the session reported that window. Streaming, reasoning, a structured
+`get_weather` call and a second streaming turn after reloading with MTP
+all passed through the signed release executable.
+
+On the RTX 5090 Laptop GPU under WSL2, the final Linux CUDA 13 archive
+(`6a339c398a09332236ad0f78819c1d4d267306173ebfbc0fddac795aab629aca`)
+passed for IQ2_XS, IQ3_S and Q4_K_M-Compact. The normal load API selected
+131,072 tokens for each. All three returned a streamed response, separate
+reasoning, a structured London weather call and a second response with MTP.
+With automatic tool choice, IQ2_XS answered the initial prompt in text and
+used the function when asked for current weather under the weather-assistant
+system prompt.
+
+The same three quantizations passed those checks in native Windows on the
+same GPU. The final Windows CUDA 13 zip has SHA-256
+`5abacdcb060de13ff176bdc84783f52580560167ec72699af949749dfe1597d9`.
+Windows reported a valid Authenticode signature for the installed Qwen4
+executable. All three Windows sessions reported 131,072 tokens in Auto.
+After publication, a fresh core profile also installed the Metal archive
+from the public GitHub release URL and selected r2.

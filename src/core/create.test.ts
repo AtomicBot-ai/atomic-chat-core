@@ -1,3 +1,4 @@
+import atomicEngineFixture from '../../test/fixtures/atomic-engine/manifest.json' with { type: 'json' }
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -327,7 +328,7 @@ describe('taking ownership', () => {
     expect(() => core.runtime('ollama' as never)).toThrow(
       expect.objectContaining({
         details:
-          'available: llamacpp-upstream, llamacpp, atomic-prism, foundry-local, litert-lm, fastflowlm, strata, tensorrt-llm, vllm, sglang',
+          'available: llamacpp-upstream, llamacpp, atomic-prism, foundry-local, litert-lm, fastflowlm, atomic-engine, strata, tensorrt-llm, vllm, sglang',
       })
     )
   })
@@ -2936,4 +2937,56 @@ it('retains an unresolved Strata GPU and build across core restart', async () =>
   ])
   await expect(runtime.load('previous-model')).rejects.toMatchObject({ code: 'GPU_BUSY' })
   expect((await runtime.unload('previous-model')).success).toBe(false)
+})
+
+it('exposes Atomic Engine build, compatible shared model and capability routes through the core', async () => {
+  const core = await createCore({
+    platform: 'darwin',
+    hardware: {
+      probe: async () => ({
+        info: {
+          os_type: 'macos',
+          os_name: 'macOS 15.4',
+          total_memory: 32768,
+          cpu: { name: 'Apple M3', arch: 'arm64', core_count: 8, extensions: [], extensions_known: true },
+          gpus: [],
+        },
+        warnings: [],
+      }),
+    },
+  })
+  const { tag, variants } = atomicEngineFixture.releases[0]!
+  const variant = variants[0]!,
+    id = variant.quants[0]!.model_id
+  const headers = { 'authorization': 'Bearer ' + core.controlToken, 'content-type': 'application/json' }
+  const call = (path: string, method = 'GET', body?: unknown) =>
+    fetch(core.control.url + '/atomic/v1' + path, {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  const check = () => call('/models/atomic-engine/check', 'POST', { model_id: id })
+  const capabilities = () => call('/models/atomic-engine/' + id + '/capabilities')
+  expect(await (await check()).json()).toEqual({ supported_host: true, quants: [], models: [] })
+  expect((await capabilities()).ok).toBe(false)
+  const dir = join(data.layout.provider('atomic-engine').backendsDir, tag, variant.target)
+  await mkdir(dir, { recursive: true })
+  await writeFile(
+    join(dir, 'install.json'),
+    JSON.stringify({ release: atomicEngineFixture.releases[0], installed_at: 1 })
+  )
+  await writeFile(join(dir, '.atomic-owned'), 'atomic-chat\n')
+  await data.writeModel(id, {}, { ggufBytes: Buffer.from('weights') })
+  expect(await (await check()).json()).toMatchObject({
+    models: [{ id, capabilities: { vision: false, tools: true } }],
+  })
+  expect(await (await capabilities()).json()).toMatchObject({
+    modelId: id,
+    maxCtxTrain: 8192,
+    tools: true,
+    vision: false,
+  })
+  await expect(
+    core.runtime('atomic-engine').load(id, { overrides: { context_length: 100000 } })
+  ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
 })

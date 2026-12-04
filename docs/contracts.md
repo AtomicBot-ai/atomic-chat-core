@@ -425,3 +425,13 @@ The data folder holds `llamacpp/drafters/<sha256>.gguf` and its inventory in `ll
 ### Local LoRA import
 
 On the loopback control listener, `GET /atomic/v1/loras/import-models?format=gguf|safetensors` returns installed candidates as `{ mode, model }[]`. `POST /atomic/v1/loras/import` accepts `{ path, mode, model }` and returns the installed artifact. A local artifact has `source: "local"`, a filename, size, SHA-256, mode and target. Import does not select it. Clients use the existing choices API to activate an adapter.
+
+### Atomic Engine
+
+`POST /atomic/v1/models/atomic-engine/check` accepts an optional `model_id`.
+The response includes `supported_host`, compatible quant IDs in `quants`, and matching
+installed `models` with file path, size, context limit and per-quant capabilities.
+The engine-build, settings, session and download cancellation APIs use `atomic-engine`.
+Core checks all GGUF shard digests before load. The native stdio adapter serves text chat,
+streaming, reasoning and qualified tool calls through the authenticated core session. Selecting Atomic Engine for a public model ID
+requires an Atomic Engine session. An empty release manifest offers no installation.

@@ -289,7 +289,8 @@ export class GeniexReplyParser {
   constructor(
     private readonly stops: readonly string[],
     private readonly toolsRequested: boolean,
-    private readonly newCallId: () => string = () => `call_${Math.random().toString(36).slice(2, 14)}`
+    private readonly newCallId: () => string = () => `call_${Math.random().toString(36).slice(2, 14)}`,
+    private readonly parseCall: typeof callsOf = callsOf
   ) {}
 
   /** One token; the deltas it makes. */
@@ -387,7 +388,7 @@ export class GeniexReplyParser {
           const body = found ? this.held.slice(0, found[0]) : this.held
           this.held = found ? this.held.slice(found[0] + found[1].length) : ''
           this.state = 'text'
-          const calls = gemma ? gemmaCallsOf(body) : callsOf(body)
+          const calls = gemma ? gemmaCallsOf(body) : this.parseCall(body)
           if (calls) deltas.push(this.record(calls))
           else this.emitText(`${gemma ? GEMMA_CALL_OPEN : CALL_OPEN}${body}${found ? found[1] : ''}`, deltas)
           progress = found !== undefined

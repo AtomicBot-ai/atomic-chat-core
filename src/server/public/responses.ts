@@ -42,7 +42,13 @@ import { pipeBody, readBody, readUpstreamText, relay, sendUpstream } from './wir
 import type { UpstreamResponse } from './wire.js'
 
 /** The engines `/responses` serves, in the order they are asked. */
-const RESPONSES_PROVIDERS: readonly LocalProvider[] = ['llamacpp', 'llamacpp-upstream', 'atomic-prism', 'mlx']
+const RESPONSES_PROVIDERS: readonly LocalProvider[] = [
+  'llamacpp',
+  'llamacpp-upstream',
+  'atomic-prism',
+  'mlx',
+  'atomic-engine',
+]
 
 export async function serveResponses(ex: Exchange): Promise<void> {
   const parsed = await readModelRequest(ex)
@@ -73,10 +79,12 @@ export async function serveResponses(ex: Exchange): Promise<void> {
   }
   const order = <P extends LocalProvider>(providers: readonly P[]): P[] =>
     selected?.kind === 'local'
-      ? [
-          ...providers.filter((p) => p === selected.provider),
-          ...providers.filter((p) => p !== selected.provider),
-        ]
+      ? selected.provider === 'atomic-engine'
+        ? providers.filter((p) => p === selected.provider)
+        : [
+            ...providers.filter((p) => p === selected.provider),
+            ...providers.filter((p) => p !== selected.provider),
+          ]
       : [...providers]
   // Unlike the chat routes, MLX is the passthrough here and llama.cpp is translated.
   const session = order(RESPONSES_PROVIDERS).reduce<LocalTarget | undefined>(

@@ -1,3 +1,4 @@
+import { wireAtomicEngine } from './atomic-engine.js'
 import type { AtomicModelCatalog } from '../client/model-catalog.js'
 /**
  * The dependency wiring behind `AtomicCore.create()`: take the instance lock, open every store, build
@@ -958,6 +959,19 @@ export async function createAtomicCore(
       emit: (name, payload) => emitter.emit(name, payload),
       log,
     })
+    const atomicEngine = wireAtomicEngine({
+      layout,
+      platform,
+      env,
+      facts: strataFacts,
+      build: () => engineBuilds.activeBuild('atomic-engine'),
+      settings: () => settings.get('atomic-engine'),
+      trustedHosts: managedTrustedHosts,
+      claimGpu: gpuResidency.hook('atomic-engine'),
+      emit: (name, payload) => emitter.emit(name, payload),
+    })
+    runtimes.set('atomic-engine', atomicEngine.runtime)
+    registries.set('atomic-engine', atomicEngine.registry)
     runtimes.set('strata', strata.runtime)
     registries.set('strata', new ModelRegistry(layout, 'strata'))
     const engineBuilds: EngineBuildsService = new EngineBuildsService({
@@ -970,6 +984,7 @@ export async function createAtomicCore(
         'foundry-local': foundryLocalPaths.backendsDir,
         'litert-lm': layout.provider('litert-lm').backendsDir,
         'fastflowlm': layout.provider('fastflowlm').backendsDir,
+        'atomic-engine': layout.provider('atomic-engine').backendsDir,
         'strata': layout.provider('strata').backendsDir,
         'geniex': layout.provider('geniex').backendsDir,
         'audio-cpp': layout.audio.backendsDir,
@@ -991,6 +1006,11 @@ export async function createAtomicCore(
         }),
         'litert-lm': liteRtManifest,
         'fastflowlm': new EngineManifestSource(engineManifestKinds.fastflowlm, { env, fetchFor, log }),
+        'atomic-engine': new EngineManifestSource(engineManifestKinds['atomic-engine'], {
+          env,
+          fetchFor,
+          log,
+        }),
         'strata': new EngineManifestSource(engineManifestKinds.strata, { env, fetchFor, log }),
         'geniex': new EngineManifestSource(engineManifestKinds.geniex, { env, fetchFor, log }),
         'audio-cpp': new EngineManifestSource(engineManifestKinds['audio-cpp'], { env, fetchFor, log }),
@@ -1026,6 +1046,7 @@ export async function createAtomicCore(
         'foundry-local': foundryLocalRuntime ? foundryLocalRuntime.engineHost() : IDLE_ENGINE_HOST,
         'litert-lm': liteRtLmRuntime ? liteRtLmRuntime.engineHost() : IDLE_ENGINE_HOST,
         'fastflowlm': flmRuntime?.engineHost() ?? IDLE_ENGINE_HOST,
+        'atomic-engine': atomicEngine.runtime.engineHost(),
         'strata': strata.runtime.engineHost(),
         'geniex': geniexRuntime ? geniexRuntime.engineHost() : IDLE_ENGINE_HOST,
         'audio-cpp': audio.engineHost(),
@@ -1259,6 +1280,9 @@ export async function createAtomicCore(
     for (const engine of hostEngines(platform, [...managedRuntimes.keys()], {
       foundryLocal: foundryLocalHost.platform !== null,
       liteRtLm: liteRtLmHost.platform !== null,
+      atomicEngine:
+        (platform === 'darwin' && process.arch === 'arm64') ||
+        ((platform === 'linux' || platform === 'win32') && process.arch === 'x64'),
       fastflowlm: flmHost.platform !== null,
       geniex: geniexHost.platform !== null,
     })) {
@@ -1351,8 +1375,9 @@ export async function createAtomicCore(
         fastFlowLmPreparation: async () => (await flmPreparation()).plan,
         strata,
         nativeModelChecks: {
-          strata: strata.check,
-          fastflowlm: (body) => checkFastFlowLmModel(body, flmModels, flmProbe),
+          'atomic-engine': atomicEngine.check,
+          'strata': strata.check,
+          'fastflowlm': (body) => checkFastFlowLmModel(body, flmModels, flmProbe),
           ...(foundryLocalAccelerators
             ? {
                 // Task 6.5: the platform, the active build, the last probe, the NPU — no network.
@@ -1417,6 +1442,27 @@ export async function createAtomicCore(
         },
         models: {
           capabilities: async (provider, modelId) => {
+            if (provider === 'atomic-engine') {
+              const m = (await atomicEngine.check({ model_id: modelId })).models[0]
+              if (!m)
+                throw new AtomicCoreError(
+                  'MODEL_INCOMPATIBLE',
+                  'No compatible Atomic Engine model is installed.'
+                )
+              return {
+                modelId,
+                maxCtxTrain: m.contextLength,
+                contextPlan: m.contextPlan,
+                mmprojExists: m.capabilities.vision,
+                isDecision: false,
+                isEmbedding: false,
+                audio: false,
+                gemmaMtp: false,
+                dflash: false,
+                dflashDrafts: [],
+                ...m.capabilities,
+              }
+            }
             if (provider === 'fastflowlm') {
               if (!flmHost.platform) throw unknownProvider(provider, registries.keys())
               const installed = await flmModels.get(modelId)

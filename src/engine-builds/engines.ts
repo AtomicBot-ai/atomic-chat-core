@@ -1,3 +1,4 @@
+import { atomicEngineDescriptor, type AtomicRelease, type AtomicVariant } from './atomic-engine.js'
 import { strataDescriptor } from './strata.js'
 import type { StrataHostFacts } from '../runtime/strata/index.js'
 import type { StrataRelease, StrataVariant } from './strata-manifest.js'
@@ -64,6 +65,9 @@ import type { GeniexHostPlatform } from '../runtime/geniex/chip.js'
 
 /** One build on disk as the service sees it. */
 export interface Build extends EngineBuildRef {
+  atomicRelease?: AtomicRelease
+  atomicHostCompatible?: boolean
+  atomicVariant?: AtomicVariant
   strata?: { release: StrataRelease; variant: StrataVariant }
   /** Foundry: retained locally so downgrading core cannot activate an incompatible build offline. */
   min_core_version?: string
@@ -138,6 +142,7 @@ export interface HostChoice {
 export type ArchiveRef = Omit<BuildArchive, 'sha256' | 'size'> & { sha256?: string; size?: number }
 
 export interface BuildRecordInfo {
+  atomicRelease?: AtomicRelease
   strataRelease?: StrataRelease
   minCoreVersion?: string
   flmIdentity?: FastFlowLmIdentity
@@ -155,6 +160,7 @@ export interface BuildRecordInfo {
 }
 
 export interface BuildRelease {
+  atomicRelease?: AtomicRelease
   strataRelease?: StrataRelease
   min_core_version?: string
   tag: string
@@ -538,6 +544,7 @@ export const ENGINE_DESCRIPTORS: { [K in EngineBuildId]: EngineDescriptor<Manife
   'foundry-local': foundryLocal,
   'litert-lm': liteRtLm,
   'fastflowlm': fastFlowLmDescriptor,
+  'atomic-engine': atomicEngineDescriptor,
   'strata': strataDescriptor,
   'geniex': geniex,
   'audio-cpp': audiocpp,

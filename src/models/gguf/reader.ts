@@ -17,6 +17,7 @@ import { formatRustF32, formatRustF64 } from '../../util/index.js'
 
 export interface GgufMetadata {
   version: number
+  arrays?: Record<string, string[]>
   tensor_count: number
   metadata: Record<string, string>
 }
@@ -165,7 +166,7 @@ function valueType(n: number): number {
   return n
 }
 
-function readValue(c: Cursor, type: number, perLayer = false): string {
+function readValue(c: Cursor, type: number, perLayer = false, capture?: string[]): string {
   switch (type) {
     case 0:
       return String(c.u8())
@@ -198,6 +199,11 @@ function readValue(c: Cursor, type: number, perLayer = false): string {
         throw new GgufParseError(`Array length ${len} is unreasonably large`)
       const n = Number(len)
       const inlineAll = perLayer && PER_LAYER_TYPES.has(elemType) && n <= MAX_PER_LAYER_ARRAY_LEN
+      if (capture) {
+        if (elemType === 9) throw new GgufParseError('Unexpected nested tokenizer array')
+        for (let i = 0; i < n; i++) capture.push(readValue(c, elemType))
+        return ''
+      }
       if (n > INLINE_ARRAY_MAX_LEN && !inlineAll) {
         skipArray(c, elemType, n)
         return `<Array of type ${GGUF_VALUE_TYPE_NAMES[elemType]} with ${n} elements, data skipped>`
@@ -248,7 +254,7 @@ function skipArray(c: Cursor, elemType: number, len: number) {
  * Parse the header from `bytes`. Throws `GgufNeedMoreData` when the buffer is too short and
  * `GgufParseError` when the bytes are not a valid header.
  */
-export function readGgufMetadata(bytes: Uint8Array): GgufMetadata {
+export function readGgufMetadata(bytes: Uint8Array, arrayKeys?: ReadonlySet<string>): GgufMetadata {
   const c = new Cursor(bytes)
   const magic = c.bytes(4)
   if (!(magic[0] === 0x47 && magic[1] === 0x47 && magic[2] === 0x55 && magic[3] === 0x46)) {
@@ -258,17 +264,19 @@ export function readGgufMetadata(bytes: Uint8Array): GgufMetadata {
   const tensorCount = c.u64()
   const metadataCount = c.u64()
   const metadata: Record<string, string> = {}
+  const arrays: Record<string, string[]> = {}
   for (let i = 0n; i < metadataCount; i++) {
     try {
       const key = readString(c)
       const type = valueType(c.u32())
-      metadata[key] = readValue(c, type, isPerLayerKey(key))
+      const capture = arrayKeys?.has(key) && type === 9 ? (arrays[key] = []) : undefined
+      metadata[key] = readValue(c, type, isPerLayerKey(key), capture)
     } catch (e) {
       if (e instanceof GgufNeedMoreData) throw e
       throw new GgufParseError(`Error reading metadata entry ${i}: ${(e as Error).message}`)
     }
   }
-  return { version, tensor_count: Number(tensorCount), metadata }
+  return { version, tensor_count: Number(tensorCount), metadata, ...(arrayKeys ? { arrays } : {}) }
 }
 
 /**
@@ -278,7 +286,7 @@ export function readGgufMetadata(bytes: Uint8Array): GgufMetadata {
  */
 export async function readGgufMetadataChunked(
   readPrefix: (byteLength: number) => Promise<Uint8Array>,
-  options: { chunkSize?: number; maxBytes?: number } = {}
+  options: { chunkSize?: number; maxBytes?: number; arrayKeys?: ReadonlySet<string> } = {}
 ): Promise<GgufMetadata> {
   const chunk = options.chunkSize ?? 2 * 1024 * 1024
   const max = options.maxBytes ?? 120 * 1024 * 1024
@@ -286,7 +294,7 @@ export async function readGgufMetadataChunked(
   for (;;) {
     const bytes = await readPrefix(Math.min(want, max))
     try {
-      return readGgufMetadata(bytes)
+      return readGgufMetadata(bytes, options.arrayKeys)
     } catch (e) {
       if (!(e instanceof GgufNeedMoreData)) throw e
       if (bytes.byteLength < Math.min(want, max) || want >= max) {

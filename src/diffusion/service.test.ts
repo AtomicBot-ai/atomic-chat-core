@@ -156,6 +156,7 @@ async function engineBuilds(h: Harness, tag: string) {
       'mlx': layout.provider('mlx').backendsDir,
       'foundry-local': join(dataFolder, 'foundry-local', 'backends'),
       'litert-lm': join(dataFolder, 'litert-lm', 'backends'),
+      'atomic-engine': layout.provider('atomic-engine').backendsDir,
       'strata': layout.provider('strata').backendsDir,
       'fastflowlm': layout.provider('fastflowlm').backendsDir,
       'geniex': join(dataFolder, 'geniex', 'backends'),
@@ -180,6 +181,9 @@ async function engineBuilds(h: Harness, tag: string) {
       'litert-lm': {
         read: async () => ({ manifest: null, source: null, fetched_at: null, error: 'none' }),
       },
+      'atomic-engine': {
+        read: async () => ({ manifest: null, source: null, fetched_at: null, error: 'none' }),
+      },
       'strata': { read: async () => ({ manifest: null, source: null, fetched_at: null, error: 'none' }) },
       'fastflowlm': { read: async () => ({ manifest: null, source: null, fetched_at: null, error: 'none' }) },
       'geniex': {
@@ -195,6 +199,7 @@ async function engineBuilds(h: Harness, tag: string) {
       'mlx': h.service.engineHost(),
       'foundry-local': IDLE_ENGINE_HOST,
       'litert-lm': IDLE_ENGINE_HOST,
+      'atomic-engine': IDLE_ENGINE_HOST,
       'strata': IDLE_ENGINE_HOST,
       'fastflowlm': IDLE_ENGINE_HOST,
       'geniex': IDLE_ENGINE_HOST,

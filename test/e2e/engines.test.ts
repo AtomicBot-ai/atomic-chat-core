@@ -928,3 +928,22 @@ describe.skipIf(!existsSync(BIN) || !POSIX)('audio.cpp through /engines', () => 
     }
   }, 120_000)
 })
+
+it('exposes an unpublished Atomic Engine manifest and refuses a GGUF load without an engine', async () => {
+  const manifest = join(dataFolder, 'atomic-engine.json')
+  await writeFile(manifest, JSON.stringify({ schema_version: 1, releases: [] }))
+  const { ready } = await core.startDaemon(dataFolder, daemons, [], {
+    ATOMIC_ENGINE_MANIFEST_URL: pathToFileURL(manifest).href,
+  })
+  const response = await send(ready, 'POST', '/engine-builds/atomic-engine/catalog', {})
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({
+    engine: 'atomic-engine',
+    active: null,
+    installed: [],
+    host_backend_id: null,
+  })
+  const load = await send(ready, 'POST', '/models/atomic-engine/AtomicChat/Qwen4-35B-A3B-AD-Q4_K_M/load', {})
+  expect(load.ok).toBe(false)
+  expect(await load.json()).toMatchObject({ error: { code: 'BINARY_NOT_FOUND' } })
+})

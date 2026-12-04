@@ -223,9 +223,13 @@ export async function readStrataBuilds(root: string, coreVersion: string): Promi
 }
 
 /** The caller supplies the data root so symlinked parents cannot redirect build writes. */
-export async function assertStrataBuildPath(dataRoot: string, path: string): Promise<void> {
+export async function assertStrataBuildPath(
+  dataRoot: string,
+  path: string,
+  engine: 'strata' | 'atomic-engine' = 'strata'
+): Promise<void> {
   const { canonicalizeExistingPrefix } = await import('../downloads/index.js')
-  const rest = relative(join(dataRoot, 'strata/backends'), resolve(path))
+  const rest = relative(join(dataRoot, engine, 'backends'), resolve(path))
   if (!rest || rest === '..' || rest.startsWith('..' + sep) || isAbsolute(rest))
     invalid('outside Strata build root')
   const expected = resolve(await canonicalizeExistingPrefix(dataRoot), relative(dataRoot, path))

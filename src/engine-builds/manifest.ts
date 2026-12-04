@@ -1,3 +1,4 @@
+import { parseAtomicManifest, type AtomicManifest } from './atomic-engine.js'
 import { parseStrataManifest, checkStrataImmutability } from './strata-manifest.js'
 import type { StrataManifest } from './strata-manifest.js'
 /**
@@ -678,6 +679,7 @@ export interface ManifestKind<T> {
 
 /** The manifest document of each registered engine. */
 export interface ManifestOf {
+  'atomic-engine': AtomicManifest
   'strata': StrataManifest
   'sd-cpp': SdcppManifest
   'mlx': MlxManifest
@@ -729,6 +731,23 @@ export function manifestKinds(layout: DataLayout): {
       parse: (data) =>
         parseLiteRtLmManifest(data, { coreVersion: CORE_VERSION, abis: SUPPORTED_LITERT_LM_ABI }),
       cacheFile: join(layout.provider('litert-lm').root, 'litert-lm-manifest.cache.json'),
+    },
+    'atomic-engine': {
+      label: 'Atomic Engine manifest',
+      url: 'https://raw.githubusercontent.com/AtomicBot-ai/atomic-chat-conf/main/backends/atomic-engine-manifest.json',
+      urlEnv: 'ATOMIC_ENGINE_MANIFEST_URL',
+      parse: parseAtomicManifest,
+      cacheFile: join(layout.provider('atomic-engine').root, 'atomic-engine-manifest.cache.json'),
+      immutableSource: {
+        url: (value) => new URL(value).href,
+        check(previous, next) {
+          for (const release of next.manifest.releases) {
+            const old = previous.manifest.releases.find((r) => r.tag === release.tag)
+            if (old && !isDeepStrictEqual(old, release))
+              throw new Error('Atomic Engine release changed: ' + release.tag)
+          }
+        },
+      },
     },
     'strata': {
       label: 'Strata manifest',

@@ -13,6 +13,24 @@ const exists = (p: string) =>
   )
 
 describe('extractArchive', () => {
+  it('installs a native package archived from . and keeps its nested resources', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'atomic-native-tar-'))
+    try {
+      const source = join(dir, 'package')
+      await mkdir(join(source, 'metal'), { recursive: true })
+      await writeFile(join(source, 'strata-poly'), 'native')
+      await writeFile(join(source, 'metal', 'qwen4.metal'), 'kernel')
+      const archive = join(dir, 'metal.tar.gz')
+      await tarCreate({ cwd: source, file: archive, gzip: true }, ['.'])
+      const out = join(dir, 'installed')
+      await extractArchive(archive, out, 'sibling-symlinks')
+      expect(await readFile(join(out, 'strata-poly'), 'utf8')).toBe('native')
+      expect(await readFile(join(out, 'metal', 'qwen4.metal'), 'utf8')).toBe('kernel')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('extracts zip entries, directories and unix modes, and refuses zip-slip', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'atomic-zip-'))
     const zip = makeZip([

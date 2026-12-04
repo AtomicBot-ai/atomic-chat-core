@@ -10,6 +10,7 @@ import type { GgufMetadata } from './reader.js'
 
 export interface ReadGgufFileOptions {
   chunkSize?: number
+  arrayKeys?: ReadonlySet<string>
   maxBytes?: number
 }
 

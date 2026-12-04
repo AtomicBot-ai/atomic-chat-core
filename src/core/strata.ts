@@ -1,8 +1,9 @@
+import { nativeLibraryDirs } from '../runtime/shared/index.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomBytes } from 'node:crypto'
-import { lstat, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
+import { lstat, realpath, rm, writeFile } from 'node:fs/promises'
+import { delimiter, dirname, join } from 'node:path'
 import { modelDirFromId } from '../config/index.js'
 import type { DataLayout } from '../config/index.js'
 import { parseStrataDescriptor } from '../client/index.js'
@@ -64,30 +65,6 @@ interface Options {
 
 const insufficientStrataVram = (requiredBytes: number) =>
   `This Strata profile needs at least ${Math.ceil(requiredBytes / 2 ** 20)} MiB of GPU memory. Use Auto context or select a GPU with more memory.`
-
-async function libraryDirs(exe: string): Promise<string[]> {
-  const root = await realpath(dirname(exe))
-  const manifest = await readFile(join(root, 'BUILD.json'), 'utf8').catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return '{}'
-    throw error
-  })
-  const names: unknown = JSON.parse(manifest).lib_dirs
-  const dirs = [root]
-  if (!Array.isArray(names)) return dirs
-  for (const name of names) {
-    if (typeof name !== 'string' || isAbsolute(name) || name.split(/[\\/]/).includes('..')) continue
-    const dir = join(root, name)
-    if (
-      (await lstat(dir).then(
-        (s) => s.isDirectory(),
-        () => false
-      )) &&
-      relative(root, await realpath(dir)) === relative(root, dir)
-    )
-      dirs.push(dir)
-  }
-  return [...new Set(dirs)]
-}
 
 /** Keep startup reconciliation and the session launcher on the same private scope and journal. */
 export async function wireStrata(options: Options) {
@@ -362,7 +339,7 @@ export async function wireStrata(options: Options) {
       if (variant.backend === 'hip' && platform === 'win32') {
         const probe = join(qwenDir, 'strata-device.exe')
         const SystemRoot = options.env.SystemRoot ?? options.env.SYSTEMROOT ?? 'C:\\Windows'
-        const libs = await libraryDirs(probe)
+        const libs = await nativeLibraryDirs(probe)
         const result = await promisify(execFile)(probe, ['--list-devices'], {
           cwd: qwenDir,
           windowsHide: true,
@@ -397,7 +374,7 @@ export async function wireStrata(options: Options) {
         const config = strataLaunchConfig(descriptor, { ...launch, prepared: preparedDir })
         await writeFile(
           configPath,
-          JSON.stringify({ ...config, log: logPath, lib_dirs: await libraryDirs(config.exe) }) + '\n',
+          JSON.stringify({ ...config, log: logPath, lib_dirs: await nativeLibraryDirs(config.exe) }) + '\n',
           { flag: 'wx', mode: 0o600 }
         )
         await control.create(configPath)

@@ -21,3 +21,4 @@ export {
   strataResourceRefusal,
 } from './strata-check.js'
 export type { StrataGgufFacts } from './strata-check.js'
+export type { StrataControlStatus } from './strata-control-plan.js'
