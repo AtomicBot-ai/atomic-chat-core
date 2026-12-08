@@ -146,6 +146,18 @@ describe('classifyExit / classifyProcessOutput', () => {
     ).toBeUndefined()
   })
 
+  it('reports the allocation failure when the tensor-split abort appears on the other stream', () => {
+    const oom = 'cudaMalloc failed: out of memory'
+    for (const [stderr, stdout] of [
+      [META_ABORT, oom],
+      [oom, META_ABORT],
+    ] as const) {
+      const error = classifyProcessOutput({ code: 3, signal: null }, stderr, stdout, 'win32')
+      expect(error.code).toBe('OUT_OF_MEMORY')
+      expect(error.details).toBe(oom)
+    }
+  })
+
   it('keeps the tensor-split message when GGML_ABORT ends the process', () => {
     expect(classifyExit({ code: null, signal: 'SIGABRT' }, META_ABORT, 'linux').message).toBe(
       TENSOR_SPLIT_FAILED_MESSAGE

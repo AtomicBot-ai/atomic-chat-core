@@ -257,7 +257,8 @@ export function classifyExit(
  * `LlamacppError::from_process_output`: stderr classification wins; otherwise try stdout (several
  * llama.cpp builds report loader failures there); otherwise keep the exit-status error but hand the
  * caller stdout as details when stderr is blank. A code read from the Windows exit status alone ranks
- * with the exit status, below stdout.
+ * with the exit status, below stdout. An allocation failure on either stream takes precedence over
+ * the tensor-split abort.
  */
 export function classifyProcessOutput(
   exit: ExitInfo,
@@ -272,13 +273,15 @@ export function classifyProcessOutput(
     base.message !== GENERIC_PROCESS_ERROR_MESSAGE &&
     base.message !== CRASH_MESSAGE &&
     base.code !== windowsExitCause(exit, platform)?.code
-  const selected = fromStderr
-    ? base
-    : fromStdout.message !== GENERIC_PROCESS_ERROR_MESSAGE
-      ? fromStdout
-      : stderr.trim() === '' && stdout.trim() !== ''
-        ? new AtomicCoreError(base.code, base.message, stdout)
-        : base
+  const preferStdoutOom = base.message === TENSOR_SPLIT_FAILED_MESSAGE && fromStdout.code === 'OUT_OF_MEMORY'
+  const selected =
+    fromStderr && !preferStdoutOom
+      ? base
+      : fromStdout.message !== GENERIC_PROCESS_ERROR_MESSAGE
+        ? fromStdout
+        : stderr.trim() === '' && stdout.trim() !== ''
+          ? new AtomicCoreError(base.code, base.message, stdout)
+          : base
   // Preserve the Rust-compatible body while retaining facts that disappear when details are scrubbed.
   return new AtomicCoreError(selected.code, selected.message, selected.details, {
     diagnostic: {
