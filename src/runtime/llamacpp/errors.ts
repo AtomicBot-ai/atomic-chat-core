@@ -235,7 +235,7 @@ export function classifyExit(
   provider: LocalProviderId = 'llamacpp-upstream'
 ): AtomicCoreError {
   const base = classifyStderr(stderr, provider)
-  if (base.code !== 'LLAMA_CPP_PROCESS_ERROR') return base
+  if (base.message !== GENERIC_PROCESS_ERROR_MESSAGE) return base
   const cause = windowsExitCause(exit, platform)
   if (cause) return new AtomicCoreError(cause.code, cause.message, stderr)
   if (!isCrashExit(exit, platform)) return base
@@ -258,10 +258,11 @@ export function classifyProcessOutput(
   const base = classifyExit(exit, stderr, platform, provider)
   const fromStdout = classifyStderr(stdout, provider)
   const fromStderr =
-    base.code !== 'LLAMA_CPP_PROCESS_ERROR' && base.code !== windowsExitCause(exit, platform)?.code
+    base.message === ARGUMENT_REJECTED_MESSAGE ||
+    (base.code !== 'LLAMA_CPP_PROCESS_ERROR' && base.code !== windowsExitCause(exit, platform)?.code)
   const selected = fromStderr
     ? base
-    : fromStdout.code !== 'LLAMA_CPP_PROCESS_ERROR'
+    : fromStdout.message !== GENERIC_PROCESS_ERROR_MESSAGE
       ? fromStdout
       : stderr.trim() === '' && stdout.trim() !== ''
         ? new AtomicCoreError(base.code, base.message, stdout)
@@ -271,6 +272,12 @@ export function classifyProcessOutput(
     diagnostic: {
       component: 'runtime',
       operation: 'load',
+      ...(selected.message === ARGUMENT_REJECTED_MESSAGE && {
+        operationDetail: 'llamacpp_argument_rejected',
+      }),
+      ...(selected.message === GENERIC_PROCESS_ERROR_MESSAGE && {
+        operationDetail: 'llamacpp_unclassified_exit',
+      }),
       exitCode: exit.code,
       signal: exit.signal,
       ...(selected.code === 'LLAMA_CPP_PROCESS_ERROR' && /GGML_ASSERT/.test(stderr + stdout)

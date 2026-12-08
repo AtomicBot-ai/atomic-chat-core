@@ -107,6 +107,29 @@ describe('classifyExit / classifyProcessOutput', () => {
     expect(classifyExit({ code: null, signal: 11 }, 'out of memory', 'linux').code).toBe('OUT_OF_MEMORY')
     expect(classifyExit({ code: 1, signal: null }, '', 'linux').message).toBe(GENERIC_PROCESS_ERROR_MESSAGE)
   })
+  it.each([
+    ['error: invalid argument: --custom', 'invalid magic'],
+    ['loading model', 'error: invalid argument: --custom'],
+  ])('keeps the rejected argument and its finite diagnostic from either stream', (stderr, stdout) => {
+    const error = classifyProcessOutput({ code: 1, signal: null }, stderr, stdout, 'linux')
+    expect(error.message).toBe(ARGUMENT_REJECTED_MESSAGE)
+    expect(error.details).toBe('error: invalid argument: --custom')
+    expect(error.diagnostic?.operationDetail).toBe('llamacpp_argument_rejected')
+  })
+
+  it('distinguishes an unclassified exit from a native crash and a known load failure', () => {
+    const exit = { code: 1, signal: null }
+    const error = classifyProcessOutput(exit, 'unrecognised loader output', '', 'linux')
+    expect(error.message).toBe(GENERIC_PROCESS_ERROR_MESSAGE)
+    expect(error.diagnostic?.operationDetail).toBe('llamacpp_unclassified_exit')
+    expect(
+      classifyProcessOutput(exit, 'out of memory', '', 'linux').diagnostic?.operationDetail
+    ).toBeUndefined()
+    expect(
+      classifyProcessOutput({ code: null, signal: 6 }, '', '', 'linux').diagnostic?.operationDetail
+    ).toBeUndefined()
+  })
+
   it('falls back to stdout and uses it as details only when stderr is blank', () => {
     const exit = { code: 1, signal: null }
     expect(classifyProcessOutput(exit, '', 'invalid magic', 'linux').code).toBe('MODEL_FILE_CORRUPT')

@@ -11,6 +11,8 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-08** — [Distinguish rejected llama.cpp arguments from unclassified exits](2026-12-08-classify-llamacpp-exit-output.md)
+
 - **2026-12-04** — [Add Atomic Engine as a local GGUF provider](2026-12-04-add-atomic-engine.md)
 - **2026-12-03** — [Classify synchronous and asynchronous device probe spawn failures alike](2026-12-03-classify-device-probe-spawn-failures.md)
 
