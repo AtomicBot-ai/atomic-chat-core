@@ -122,6 +122,9 @@ export const CPU_INSTRUCTION_UNSUPPORTED_MESSAGE =
 export const ARGUMENT_REJECTED_MESSAGE =
   'This llama.cpp backend does not accept one of the arguments it was started with. If you added custom arguments to this model, remove them; otherwise switch to another backend version or update Atomic Chat.'
 
+export const TENSOR_SPLIT_FAILED_MESSAGE =
+  "This model can't run with llama.cpp's experimental tensor split (-sm tensor). Remove -sm tensor or --split-mode tensor from Additional llama-server Arguments. Extra arguments override the GPU split setting."
+
 const CASCADE: Rule[] = [
   {
     code: 'OS_VERSION_UNSUPPORTED',
@@ -187,6 +190,14 @@ const CASCADE: Rule[] = [
     code: 'LLAMA_CPP_PROCESS_ERROR',
     message: ARGUMENT_REJECTED_MESSAGE,
     match: (l) => includesAny(l, ['error: invalid argument: ', 'error while handling argument']),
+  },
+  {
+    // llama.cpp builds its "meta" device only for `--split-mode tensor`, so an abort from
+    // `ggml-backend-meta.cpp` is that split failing, e.g. `unsupported mul_mat split states` on an
+    // embedding model (ATO-556). Settings offer no tensor split: it came from custom arguments.
+    code: 'LLAMA_CPP_PROCESS_ERROR',
+    message: TENSOR_SPLIT_FAILED_MESSAGE,
+    match: (l) => l.includes('ggml-backend-meta.cpp'),
   },
 ]
 
@@ -258,8 +269,9 @@ export function classifyProcessOutput(
   const base = classifyExit(exit, stderr, platform, provider)
   const fromStdout = classifyStderr(stdout, provider)
   const fromStderr =
-    base.message === ARGUMENT_REJECTED_MESSAGE ||
-    (base.code !== 'LLAMA_CPP_PROCESS_ERROR' && base.code !== windowsExitCause(exit, platform)?.code)
+    base.message !== GENERIC_PROCESS_ERROR_MESSAGE &&
+    base.message !== CRASH_MESSAGE &&
+    base.code !== windowsExitCause(exit, platform)?.code
   const selected = fromStderr
     ? base
     : fromStdout.message !== GENERIC_PROCESS_ERROR_MESSAGE
