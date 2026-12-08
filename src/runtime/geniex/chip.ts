@@ -15,9 +15,9 @@ import type { GeniexChip } from '../../contracts/index.js'
 
 /**
  * The part numbers as a bare word, not a suffix: `X1E80100`, `X1E78100` (X Elite), `X1P64100` (X Plus),
- * `X1-26-100` (X), `X2E88100` (X2 Elite), `X2P…` (X2 Plus).
+ * `X1-26-100` or `X126100` (X), `X2E88100` (X2 Elite), `X2P…` (X2 Plus).
  */
-const PART_RE = /(?:^|[^A-Za-z0-9])(X1E|X1P|X1(?=-\d)|X2E|X2P)\d*(?![A-Za-z])/
+const PART_RE = /(?:^|[^A-Za-z0-9])(X1E|X1P|X1(?=-\d|\d{5}(?![A-Za-z0-9]))|X2E|X2P)\d*(?![A-Za-z])/
 
 export function geniexChip(cpuName: string): GeniexChip | null {
   const part = PART_RE.exec(cpuName)?.[1]

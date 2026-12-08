@@ -49,6 +49,18 @@ describe('geniexHostPlatform', () => {
     })
   })
 
+  it('recognises the compact base Snapdragon X part number reported by Windows', () => {
+    const host = {
+      platform: 'win32' as const,
+      arch: 'arm64',
+      cpuName: X_PLAIN.replace('X1-26-100', 'X126100'),
+    }
+    expect(geniexHostPlatform(host)).toEqual({ platform: 'win-arm64', chip: 'x-elite' })
+    for (const cpuName of ['X12610', 'X1261000', 'HX126100', 'X126100A']) {
+      expect(geniexHostPlatform({ ...host, cpuName }).platform).toBeNull()
+    }
+  })
+
   it('says why not: Windows x64, another arm64 processor, macOS, Linux', () => {
     const CX = 'Snapdragon(R) 8cx Gen 3 @ 3.0 GHz'
     expect(geniexHostPlatform({ platform: 'win32', arch: 'x64', cpuName: X_ELITE })).toEqual({
