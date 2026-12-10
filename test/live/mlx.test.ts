@@ -1,7 +1,7 @@
 /**
  * Live checks of the MLX runtime (PLAN.md stage 5) against a real `mlx-server` and a real MLX model
  * folder: `--help` knows every flag and choice the core passes, the argv is accepted, readiness is
- * read from the real log lines, the model answers, and a json_schema response_format comes back as
+ * confirmed over HTTP after the startup log, the model answers, and a json_schema response_format comes back as
  * JSON that follows the schema (the frozen build bundles its structured-output engine whole). macOS on
  * Apple Silicon only. The engine candidate check (`engine=mlx`) runs it on the candidate and the pin
  * with SmolLM2-135M-Instruct 8-bit (`live_models` in .github/engine-candidate/mlx.json, 141 MB).

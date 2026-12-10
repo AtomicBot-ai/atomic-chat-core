@@ -83,9 +83,18 @@
   ],
   "ready": {
     "source": "src/runtime/mlx/errors.ts",
-    "note": "The core reads readiness from uvicorn's own log lines (MLX_STDOUT_READY_MARKERS, MLX_STDERR_READY_MARKERS), which no mlx-vlm source prints: the live tests hold every real load to them instead."
+    "note": "The startup log enables polling GET /health. A healthy response must confirm model_ready on async-preload builds. The synchronous pin omits the field."
   },
   "strings": [
+    {
+      "id": "route.health",
+      "text": "/health",
+      "channel": "http-route",
+      "source": "src/runtime/mlx/runtime.ts",
+      "upstream_text": "\"/health\"",
+      "severity_if_lost": "break",
+      "note": "The core polls this route before returning a loaded session."
+    },
     {
       "id": "route.chat-completions",
       "text": "/v1/chat/completions",

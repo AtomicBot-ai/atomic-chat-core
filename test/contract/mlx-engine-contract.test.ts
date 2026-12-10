@@ -157,9 +157,9 @@ describe('the MLX engine contract: the install probe, the archive and the env', 
     expect(contract.strings.map((s) => s.text)).not.toContain('MLX_VLM_SINGLE_MODEL')
   })
 
-  it('searches upstream for the routes the public server forwards to, as the quoted paths it registers', () => {
+  it('searches upstream for the routes the core uses, as the quoted paths it registers', () => {
     const routes = contract.strings.filter((s) => s.channel === 'http-route')
-    expect(routes.map((s) => s.text)).toEqual(['/v1/chat/completions', '/v1/responses'])
+    expect(routes.map((s) => s.text)).toEqual(['/health', '/v1/chat/completions', '/v1/responses'])
     for (const s of routes) {
       expect(s.upstream_text).toBe(`"${s.text}"`)
       expect(readFileSync(s.source as string, 'utf8'), s.id).toContain(s.text.replace(/^\/v1/, ''))
@@ -167,7 +167,7 @@ describe('the MLX engine contract: the install probe, the archive and the env', 
     expect(readFileSync('src/server/public/responses.ts', 'utf8')).toContain("session.provider === 'mlx'")
   })
 
-  it('leaves readiness to the live tests: uvicorn prints it, no mlx-vlm source does', () => {
+  it('keeps uvicorn startup markers out of the upstream source scan', () => {
     expect(MLX_STDOUT_READY_MARKERS).toContain('uvicorn running on')
     expect(MLX_STDERR_READY_MARKERS).toContain('application startup complete')
     for (const marker of [...MLX_STDOUT_READY_MARKERS, ...MLX_STDERR_READY_MARKERS])
