@@ -3,10 +3,139 @@ import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { CoreClient } from '../../src/client/index.js'
-import type { SplashPrepareRequest } from '../../src/contracts/index.js'
+import baseline from '../../src/client/model-catalog-baseline.json' with { type: 'json' }
+import type { SessionInfo, SplashPrepareRequest } from '../../src/contracts/index.js'
+import { SplashOperations, SplashRuntime } from '../../src/runtime/splash/index.js'
+import collection from '../fixtures/splash/catalog-collection.json' with { type: 'json' }
 import { createCore, HARNESS_PROBE_INFO, useCoreHarness } from '../helpers/core-harness.js'
 
 useCoreHarness()
+
+it('projects Splash profiles and live capabilities, and stops a reader before owner maintenance', async () => {
+  const catalogUrl = 'https://catalog.example/splash.json'
+  const fetchCatalog = vi.fn<typeof fetch>(async (url) => {
+    expect(String(url)).toBe(catalogUrl)
+    return Response.json({
+      ...baseline,
+      collections: { ...baseline.collections, 'splash-models': collection },
+    })
+  })
+  const core = await createCore({
+    platform: 'darwin',
+    hardware: {
+      probe: async () => ({
+        info: {
+          ...HARNESS_PROBE_INFO,
+          os_type: 'macos',
+          os_name: 'macOS 26.4',
+          cpu: { ...HARNESS_PROBE_INFO.cpu, arch: 'arm64', name: 'Apple M3' },
+        },
+        warnings: [],
+      }),
+    },
+    fetch: fetchCatalog,
+    env: { ATOMIC_MODEL_CATALOG_URL: catalogUrl },
+  })
+  const client = new CoreClient({ baseUrl: core.control.url, token: core.controlToken })
+  const owner = { provider: 'llamacpp-upstream', model_id: 'source', variant_id: 'q8' } as const
+  const descriptor: SplashPrepareRequest['descriptor'] = {
+    owner,
+    model_id: 'splash-reader',
+    variant_id: 'q8',
+    family: 'Qwen4-35B-A3B',
+    format: 'gguf',
+    quant: 'Q8_0',
+    profile_id: 'qwen4-shared-ple-q8',
+    language_only: true,
+    files: [],
+  }
+  const registry = core.registry('llamacpp-upstream')
+  const modelPath = join(registry.modelsDir, owner.model_id, 'model.gguf')
+  await registry.write(owner.model_id, { model_path: modelPath })
+  await writeFile(modelPath, 'GGUF')
+  const checked = await client.checkSplashModel({ descriptor })
+  expect(checked.choices?.map(({ profile_id }) => profile_id)).toEqual([
+    'qwen4-shared-ple-bf16',
+    'qwen4-shared-ple-q8',
+  ])
+  expect(fetchCatalog).toHaveBeenCalledOnce()
+
+  const modelId = descriptor.model_id
+  const capabilityRoute = '/models/splash/' + modelId + '/capabilities'
+  await expect(client.request('GET', capabilityRoute)).rejects.toMatchObject({ code: 'MODEL_NOT_FOUND' })
+  const binding = vi.spyOn(SplashOperations.prototype, 'launchBinding').mockReturnValue({
+    model_id: modelId,
+    variant_id: descriptor.variant_id,
+    owner,
+    fingerprint: 'a'.repeat(64),
+    release_id: 'splash-1.8.0-r1',
+    descriptor,
+    preparedPath: modelPath,
+  })
+  const capabilities = vi.spyOn(SplashRuntime.prototype, 'capabilities')
+  const session: SessionInfo = {
+    model_id: modelId,
+    model_path: modelPath,
+    pid: process.pid,
+    port: 4321,
+    api_key: 'fixture-key',
+    is_embedding: false,
+  }
+  const list = vi.spyOn(SplashRuntime.prototype, 'list').mockReturnValue([session])
+  const unload = vi.spyOn(SplashRuntime.prototype, 'unload').mockImplementation(async () => {
+    list.mockReturnValue([])
+    return { success: true }
+  })
+  try {
+    expect(await client.request('GET', capabilityRoute)).toMatchObject({
+      modelId,
+      dflash: true,
+      vision: false,
+      tools: false,
+    })
+    capabilities.mockReturnValue({
+      instanceId: 'a'.repeat(24),
+      contextLength: 4096,
+      trainedContext: 8192,
+      vision: true,
+      tools: true,
+      reasoning: true,
+      structuredOutput: true,
+      variant: descriptor.variant_id,
+      owner,
+    })
+    expect(await client.request('GET', capabilityRoute)).toMatchObject({
+      contextPlan: { maxCtx: 4096, recommendedCtx: 4096, basis: 'engine' },
+      maxCtxTrain: 8192,
+      vision: true,
+      tools: true,
+      reasoning: true,
+      structured_output: true,
+    })
+
+    const preview = await client.beginSplashMaintenance({
+      action: 'remove',
+      expected_version: checked.owner_version!,
+      request_id: 'stop-reader',
+      owner,
+    })
+    const permit = randomUUID()
+    await client.confirmSplashMaintenance(preview.operation_id, {
+      revision: preview.revision,
+      dependencies: preview.dependencies,
+      executor_pid: process.pid,
+      permit,
+    })
+    expect(unload).toHaveBeenCalledExactlyOnceWith(modelId)
+    await client.decideSplashMaintenance(preview.operation_id, { permit, ready: false })
+    await client.finishSplashMaintenance(preview.operation_id, { permit, executor_pid: process.pid })
+  } finally {
+    unload.mockRestore()
+    list.mockRestore()
+    capabilities.mockRestore()
+    binding.mockRestore()
+  }
+})
 
 it('authenticates the Splash control API and recovers durable operations in the regular snapshot', async () => {
   const hardware = {

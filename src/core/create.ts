@@ -1804,17 +1804,8 @@ export async function createAtomicCore(
       embedding,
       errors: reporter,
       telemetry: reporter,
-      contextPlan: (provider, modelId) => {
-        if (provider === 'splash') {
-          const facts = splash?.runtime.capabilities(modelId)
-          return Promise.resolve(
-            facts
-              ? { maxCtx: facts.contextLength, recommendedCtx: facts.contextLength, basis: 'engine' as const }
-              : undefined
-          )
-        }
-        return capabilities.capabilities(provider, modelId).then((found) => found.contextPlan)
-      },
+      contextPlan: (provider, modelId) =>
+        capabilities.capabilities(provider, modelId).then((found) => found.contextPlan),
       remoteAccess: await wireRemoteAccess({
         overrides: options.remoteAccess,
         cloudflaredPath: options.cloudflaredPath,
