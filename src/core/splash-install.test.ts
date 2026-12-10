@@ -20,7 +20,8 @@ writeFileSync(join(prepared, 'model.json'), JSON.stringify({ family: 'Qwen4-35B-
 console.log(JSON.stringify(prepared))
 `
 
-it.each(['commit', 'rollback'] as const)(
+// The bundled interpreter fixture is a POSIX shell script supervised as a process group.
+it.skipIf(process.platform === 'win32').each(['commit', 'rollback'] as const)(
   'recovers the first Splash owner generation with %s and publishes only a verified candidate',
   async (decision) => {
     const temp = await makeTmpDataFolder('atomic-first-splash-')
