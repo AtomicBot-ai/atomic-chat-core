@@ -78,6 +78,7 @@ export interface AtomicCoreParts {
   clients: ClientRegistry
   lock: InstanceLock
   runtimes: Map<LocalProviderId, LocalRuntime>
+  splashGuardLoad?: (provider: LocalProviderId, modelId: string) => Promise<() => void>
   /**
    * The llama.cpp/MLX registries share one `ModelRegistry` class (GGUF `model.yml`); `tensorrt-llm`
    * (task 2.16w round 1, finding 2) has its own, a different `model.yml` schema entirely, so this
@@ -236,6 +237,7 @@ export class AtomicCore {
       runtimes: parts.runtimes,
       externalSessions: parts.externalSessions,
       runtime: (provider) => this.runtime(provider),
+      ...(parts.splashGuardLoad ? { guardLoad: parts.splashGuardLoad } : {}),
       assertRunning: () => this.assertRunning(),
       increaseCtx: (provider, modelId, reason) => this.increaseCtx(provider, modelId, reason),
       recreateSession: (provider, modelId) => this.recreateSession(provider, modelId),

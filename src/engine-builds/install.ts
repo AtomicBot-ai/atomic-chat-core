@@ -29,6 +29,7 @@ export interface BuildArchive {
   /** Exact expanded payload when the manifest supplies it. */
   singleExecutable?: boolean
   unpackedBytes?: number
+  archiveRoot?: string
 }
 
 export interface StagedInstall {
@@ -104,7 +105,11 @@ export async function installStaged(plan: StagedInstall): Promise<{ replaced: bo
         await chmod(exe, 0o755)
         continue
       }
-      await extractArchive(item.save_path, staging, plan.regularFilesOnly).catch((error: unknown) => {
+      const extraction =
+        asset.archiveRoot && asset.unpackedBytes !== undefined
+          ? { root: asset.archiveRoot, unpackedBytes: asset.unpackedBytes }
+          : plan.regularFilesOnly
+      await extractArchive(item.save_path, staging, extraction).catch((error: unknown) => {
         throw new AtomicCoreError(
           'ENGINE_INSTALL_FAILED',
           'Could not unpack the engine archive.',

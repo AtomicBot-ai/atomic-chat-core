@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import type { SplashHost } from './splash-manifest.js'
 import { assertStrataBuildPath } from './strata-install.js'
 import type { StrataHostFacts } from '../runtime/strata/index.js'
 /**
@@ -93,6 +94,7 @@ export const IDLE_ENGINE_HOST: EngineHost = {
 }
 
 export interface EngineBuildsDeps {
+  splashHardware?: () => Promise<SplashHost>
   strataHardware?: () => Promise<StrataHostFacts>
   env?: NodeJS.ProcessEnv | undefined
   dataFolder: string
@@ -161,6 +163,7 @@ const ENGINE_LABELS: Record<EngineBuildId, string> = {
   'fastflowlm': 'FastFlowLM',
   'atomic-engine': 'Atomic Engine',
   'strata': 'Strata',
+  'splash': 'Splash',
   'geniex': 'GenieX',
   'audio-cpp': 'audio.cpp',
 }
@@ -266,14 +269,14 @@ export class EngineBuildsService {
       )
     this.installing.add(engine)
     this.installingTasks.add(request.task_id)
-    if (engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine')
+    if (engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine' || engine === 'splash')
       this.pendingInstalls.set(request.task_id, new AbortController())
     try {
       return await this.installLocked(engine, request)
     } finally {
       this.installing.delete(engine)
       this.installingTasks.delete(request.task_id)
-      if (engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine')
+      if (engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine' || engine === 'splash')
         this.pendingInstalls.delete(request.task_id)
     }
   }
@@ -283,7 +286,7 @@ export class EngineBuildsService {
     request: EngineBuildInstallRequest
   ): Promise<EngineBuildInstallResult> {
     const read = await this.readManifest(engine, { proxy: request.proxy ?? null })
-    if (engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine')
+    if (engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine' || engine === 'splash')
       this.pendingInstalls.get(request.task_id)?.signal.throwIfAborted()
     const manifest = read.manifest
     if (!manifest)
@@ -340,6 +343,13 @@ export class EngineBuildsService {
         'The metadata changed for an installed immutable Strata release.',
         tag
       )
+    if (
+      target.splashRelease &&
+      builds.some(
+        (build) => build.tag === tag && !isDeepStrictEqual(build.splashRelease, target.splashRelease)
+      )
+    )
+      throw new AtomicCoreError('ENGINE_INSTALL_FAILED', 'Installed Splash release metadata changed.')
     // A bundled MLX build of the manifest's tag, or one as recent, is that build already: on a tie the
     // installer's build runs, so a copy would never be started (and startup cleanup would delete it).
     const bundledSame = builds.some(
@@ -400,12 +410,12 @@ export class EngineBuildsService {
       )
     const dir = join(this.deps.roots[engine], tag, backendId)
     if (engine === 'fastflowlm') await assertFastFlowLmPath(this.deps.dataFolder, dir, true)
-    if (engine === 'strata' || engine === 'atomic-engine')
+    if (engine === 'strata' || engine === 'atomic-engine' || engine === 'splash')
       await assertStrataBuildPath(this.deps.dataFolder, dir, engine)
     const sha256 = archives[0]?.sha256 ?? null
     const context = this.context(engine)
     const controller =
-      engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine'
+      engine === 'fastflowlm' || engine === 'strata' || engine === 'atomic-engine' || engine === 'splash'
         ? this.pendingInstalls.get(request.task_id)
         : undefined
     const probe: (staging: string) => Promise<EngineProbeFacts | void> =
@@ -417,12 +427,20 @@ export class EngineBuildsService {
       ...(controller
         ? {
             signal: controller.signal,
-            regularFilesOnly: engine === 'strata' || engine === 'atomic-engine' ? 'sibling-symlinks' : true,
+            regularFilesOnly:
+              engine === 'strata' || engine === 'atomic-engine' || engine === 'splash'
+                ? 'sibling-symlinks'
+                : true,
             commit: (swap: () => Promise<boolean>) =>
               host.exclusive(async () => {
-                if (engine === 'strata' || engine === 'atomic-engine')
+                if (engine === 'strata' || engine === 'atomic-engine' || engine === 'splash')
                   await assertStrataBuildPath(this.deps.dataFolder, dir, engine)
                 else await assertFastFlowLmPath(this.deps.dataFolder, dir, true)
+                if (engine === 'splash' && (await host.inUse()).length > 0)
+                  throw new AtomicCoreError(
+                    'BACKEND_IN_USE',
+                    'Close the Splash session or preparation before activating a build.'
+                  )
                 controller.signal.throwIfAborted()
                 this.pendingInstalls.delete(request.task_id)
                 return swap()
@@ -457,6 +475,7 @@ export class EngineBuildsService {
           ...(release.flmIdentity ? { flmIdentity: release.flmIdentity } : {}),
           ...(release.atomicRelease ? { atomicRelease: release.atomicRelease } : {}),
           ...(release.strataRelease ? { strataRelease: release.strataRelease } : {}),
+          ...(release.splashRelease ? { splashRelease: release.splashRelease } : {}),
         }),
     })
     const build: EngineBuildRef = { tag, backend_id: backendId, origin: 'downloaded' }
@@ -505,13 +524,18 @@ export class EngineBuildsService {
         throw new AtomicCoreError('INVALID_REQUEST', 'The active build cannot be removed.', 'active')
       const dir = join(this.deps.roots[engine], tag, backendId)
       const build = builds.find((candidate) => candidate.tag === tag && candidate.backend_id === backendId)
-      if (build && (await this.isUsed(build, await host.inUse())))
+      const inUse = build || engine === 'splash' ? await host.inUse() : []
+      if (
+        (build && (await this.isUsed(build, inUse))) ||
+        (engine === 'splash' &&
+          (await Promise.all(inUse.map((used) => samePath(dir, used, this.deps.platform)))).some(Boolean))
+      )
         throw new AtomicCoreError(
           'BACKEND_IN_USE',
           'Unload the model running from this build before removing it.'
         )
       if (engine === 'fastflowlm') await assertFastFlowLmPath(this.deps.dataFolder, dir)
-      if (engine === 'strata' || engine === 'atomic-engine')
+      if (engine === 'strata' || engine === 'atomic-engine' || engine === 'splash')
         await assertStrataBuildPath(this.deps.dataFolder, dir, engine)
       return removeOwnedBuild(this.deps.roots[engine], dir, this.deps.platform)
     })
@@ -547,13 +571,13 @@ export class EngineBuildsService {
       for (const name of await readdir(join(root, tag.name)).catch(() => [] as string[]))
         if (/\.(incoming|retired)-\d+(\.download)?$/.test(name)) {
           const leftover = join(root, tag.name, name)
-          if (engine === 'strata' || engine === 'atomic-engine') {
+          if (engine === 'strata' || engine === 'atomic-engine' || engine === 'splash') {
             // Incomplete unmarked trees may be user files; only recover/remove our owned trees.
             if (!(await lstat(join(leftover, '.atomic-owned')).catch(() => null))?.isFile()) continue
             await assertStrataBuildPath(this.deps.dataFolder, leftover, engine)
             if (/\.retired-\d+$/.test(name)) {
               const target = leftover.slice(0, leftover.lastIndexOf('.retired-'))
-              await assertStrataBuildPath(this.deps.dataFolder, target)
+              await assertStrataBuildPath(this.deps.dataFolder, target, engine)
               if (!(await lstat(target).catch(() => null))) {
                 await rename(leftover, target)
                 continue
@@ -607,6 +631,7 @@ export class EngineBuildsService {
   private context(engine: EngineBuildId): EngineContext {
     return {
       strataHardware: this.deps.strataHardware,
+      splashHardware: this.deps.splashHardware,
       env: this.deps.env,
       root: this.deps.roots[engine],
       failedBackendsFile: this.deps.failedBackendsFiles[engine],

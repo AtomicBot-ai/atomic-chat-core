@@ -20,6 +20,20 @@ import type { ChatGptStatus } from '../credentials/index.js'
 import { AtomicCoreError, CONTROL_API_PREFIX, CONTROL_PROTOCOL_VERSION } from '../contracts/index.js'
 import { CORE_VERSION } from '../version.js'
 import type {
+  SplashBinding,
+  SplashInstallStage,
+  SplashReplacementPlan,
+  SplashVariantDescriptor,
+  SplashCheckRequest,
+  SplashCheckResult,
+  SplashOperation,
+  SplashMaintenance,
+  SplashMaintenanceAuthorization,
+  SplashMaintenanceConfirmation,
+  SplashMaintenanceDecisionRequest,
+  SplashMaintenanceFinishRequest,
+  SplashMaintenanceRequest,
+  SplashPrepareRequest,
   FastFlowLmAccelerators,
   FastFlowLmCheckRequest,
   FastFlowLmCheckResult,
@@ -159,6 +173,9 @@ export interface CoreSnapshot {
    */
   environments?: EnvironmentSnapshot[]
   environment_operations?: EnvironmentOperation[]
+  splash_operations?: SplashOperation[]
+  splash_bindings?: SplashBinding[]
+  splash_maintenance?: SplashMaintenance[]
   strata_preparations?: StrataPreparationOperation[]
   strata_maintenance?: StrataMaintenance[]
 }
@@ -293,6 +310,69 @@ export class CoreClient {
     return this.call(`/engine-builds/${engine}/${encodeURIComponent(tag)}/${encodeURIComponent(backendId)}`, {
       method: 'DELETE',
     })
+  }
+
+  checkSplashModel(request: SplashCheckRequest): Promise<SplashCheckResult> {
+    return this.request('POST', '/models/splash/check', request)
+  }
+
+  prepareSplashModel(request: SplashPrepareRequest): Promise<SplashOperation> {
+    return this.request('POST', '/models/splash/prepare', request)
+  }
+
+  splashOperation(id: string): Promise<SplashOperation> {
+    return this.request('GET', `/models/splash/operations/${encodeURIComponent(id)}`)
+  }
+
+  cancelSplashOperation(id: string): Promise<SplashOperation> {
+    return this.request('POST', `/models/splash/operations/${encodeURIComponent(id)}/cancel`, {})
+  }
+
+  beginSplashMaintenance(request: SplashMaintenanceRequest): Promise<SplashMaintenance> {
+    return this.request('POST', '/models/splash/maintenance', request)
+  }
+
+  splashMaintenance(id: string): Promise<SplashMaintenance> {
+    return this.request('GET', `/models/splash/maintenance/${encodeURIComponent(id)}`)
+  }
+
+  planSplashReplacement(id: string, candidateOperationId: string): Promise<SplashVariantDescriptor[]> {
+    return this.request('POST', `/models/splash/maintenance/${encodeURIComponent(id)}/plan-replacement`, {
+      candidate_operation_id: candidateOperationId,
+    })
+  }
+
+  planSplashRegistryReplacement(id: string, candidateOperationId: string): Promise<SplashReplacementPlan> {
+    return this.request('POST', `/models/splash/maintenance/${encodeURIComponent(id)}/plan-replacement`, {
+      candidate_operation_id: candidateOperationId,
+      include_registries: true,
+    })
+  }
+
+  stageSplashInstall(id: string, staged: SplashInstallStage): Promise<SplashMaintenance> {
+    return this.request('POST', `/models/splash/maintenance/${encodeURIComponent(id)}/stage`, staged)
+  }
+
+  cancelSplashReservation(id: string): Promise<SplashMaintenance> {
+    return this.request('POST', `/models/splash/maintenance/${encodeURIComponent(id)}/cancel`, {})
+  }
+
+  confirmSplashMaintenance(
+    id: string,
+    confirmation: SplashMaintenanceConfirmation
+  ): Promise<SplashMaintenanceAuthorization> {
+    return this.request('POST', `/models/splash/maintenance/${encodeURIComponent(id)}/confirm`, confirmation)
+  }
+
+  decideSplashMaintenance(
+    id: string,
+    decision: SplashMaintenanceDecisionRequest
+  ): Promise<SplashMaintenance> {
+    return this.request('POST', `/models/splash/maintenance/${encodeURIComponent(id)}/decide`, decision)
+  }
+
+  finishSplashMaintenance(id: string, finish: SplashMaintenanceFinishRequest): Promise<SplashMaintenance> {
+    return this.request('POST', `/models/splash/maintenance/${encodeURIComponent(id)}/finish`, finish)
   }
 
   checkStrataModel(request: StrataCheckRequest): Promise<StrataCheckResult> {

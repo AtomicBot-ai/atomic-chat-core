@@ -11,6 +11,17 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-10** — [Launch Splash with the pinned adapter directory](2026-12-10-launch-splash-with-the-pinned-adapter-directory.md)
+- **2026-12-10** — [Recover external Splash bindings from the existing pins](2026-12-10-recover-external-splash-bindings-from-the-existing-pins.md)
+- **2026-12-10** — [Route Splash by exact binding](2026-12-10-route-splash-by-exact-binding.md)
+- **2026-12-10** — [Maintain Splash records and drafts under owner guards](2026-12-10-maintain-splash-records-and-drafts-under-owner-guards.md)
+- **2026-12-10** — [Publish dependent Splash variants in one operation](2026-12-10-publish-dependent-splash-variants-in-one-operation.md)
+- **2026-12-10** — [Reserve a replacement generation before stopping Splash readers](2026-12-10-reserve-a-replacement-generation-before-stopping-splash-readers.md)
+- **2026-12-09** — [Keep the Splash barrier around desktop filesystem writes](2026-12-09-keep-splash-barriers-around-desktop-writes.md)
+- **2026-12-09** — [Reserve a first Splash owner before publishing it](2026-12-09-reserve-a-first-splash-owner-before-publishing.md)
+- **2026-12-09** — [Verify Splash bindings through owner recovery](2026-12-09-verify-splash-bindings-through-owner-recovery.md)
+- **2026-12-09** — [Manage Splash with pinned bundles and local bindings](2026-12-09-manage-splash-with-pinned-bundles-and-local-bindings.md)
+
 - **2026-12-04** — [Add Atomic Engine as a local GGUF provider](2026-12-04-add-atomic-engine.md)
 - **2026-12-03** — [Classify synchronous and asynchronous device probe spawn failures alike](2026-12-03-classify-device-probe-spawn-failures.md)
 

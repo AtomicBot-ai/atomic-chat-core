@@ -226,12 +226,12 @@ export async function readStrataBuilds(root: string, coreVersion: string): Promi
 export async function assertStrataBuildPath(
   dataRoot: string,
   path: string,
-  engine: 'strata' | 'atomic-engine' = 'strata'
+  engine: 'strata' | 'atomic-engine' | 'splash' = 'strata'
 ): Promise<void> {
   const { canonicalizeExistingPrefix } = await import('../downloads/index.js')
   const rest = relative(join(dataRoot, engine, 'backends'), resolve(path))
   if (!rest || rest === '..' || rest.startsWith('..' + sep) || isAbsolute(rest))
-    invalid('outside Strata build root')
+    invalid('outside ' + engine + ' build root')
   const expected = resolve(await canonicalizeExistingPrefix(dataRoot), relative(dataRoot, path))
   if (relative(expected, await canonicalizeExistingPrefix(path)) !== '') invalid('redirected build path')
   const existing = await lstat(path).catch((e: NodeJS.ErrnoException) => {

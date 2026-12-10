@@ -38,6 +38,8 @@ export interface SpawnSpec {
   args: string[]
   env: Record<string, string>
   cwd?: string | undefined
+  /** Give a POSIX supervisor a distinct group for an engine and its worker children. */
+  detached?: boolean
   /**
    * `pipe`: the child's stdin stays open for its life (default: closed). For a child that takes the
    * end of its stdin as the order to stop — on Windows, where there is no SIGTERM, `terminate` then
@@ -131,6 +133,7 @@ export function spawnManaged(
       cwd: spec.cwd,
       stdio: [spec.stdin === 'pipe' ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      ...(spec.detached !== undefined && { detached: spec.detached }),
     })
   } catch (error) {
     // Some runtimes refuse a spawn synchronously instead of emitting `error` — Bun reports a failed

@@ -277,3 +277,16 @@ stock e2e build intentionally compiles without a desktop DSN.
 against the isolated Tauri driver. `ATOMIC_APP_E2E=1 npm run test:app-e2e` passed on macOS
 arm64 with the reporting build and the Bun 1.4.4 core. Build and run instructions are in
 `test/app-e2e/README.md`. The image failure/retry case above remains a separate desktop run.
+
+## Splash desktop qualification
+
+Use the paired core and app-core binaries and SDK at the same candidate version. Point
+`ATOMIC_SPLASH_MANIFEST_URL` and `ATOMIC_MODEL_CATALOG_URL` at the local conf checkout.
+On a supported Mac, exercise the Splash filter, a pinned existing GGUF variant, a separate MLX
+variant, and one shared draft. Confirm the download manager reports transfer separately from core
+verification. Reconnect during verification and confirm the operation resumes from its revision.
+Load the variant, stream a reply, cancel it and send another reply. Switch to MLX and verify the
+Splash process group exits before a second local GPU session begins. Restart offline and reopen
+the original variant. From the original owner card, preview a removal, verify its dependencies,
+and abort one maintenance decision before confirming a later one. Detaching a Splash binding
+preserves the original files. The app-side acceptance run belongs to OpenSpec task 3.14.

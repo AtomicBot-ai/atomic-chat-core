@@ -1,3 +1,9 @@
+import {
+  parseCachedSplashManifest,
+  parseSplashManifest,
+  rememberSplashReleases,
+  type SplashManifest,
+} from './splash-manifest.js'
 import { parseAtomicManifest, type AtomicManifest } from './atomic-engine.js'
 import { parseStrataManifest, checkStrataImmutability } from './strata-manifest.js'
 import type { StrataManifest } from './strata-manifest.js'
@@ -673,7 +679,8 @@ export interface ManifestKind<T> {
   /** Pin the source URL and reject changes to an already published build identity. */
   immutableSource?: {
     url(value: string): string
-    check(previous: ManifestDocument<T>, next: ManifestDocument<T>): void
+    check?(previous: ManifestDocument<T>, next: ManifestDocument<T>): void
+    cacheDocument?(previous: unknown, next: unknown): unknown
   }
 }
 
@@ -681,6 +688,7 @@ export interface ManifestKind<T> {
 export interface ManifestOf {
   'atomic-engine': AtomicManifest
   'strata': StrataManifest
+  'splash': SplashManifest
   'sd-cpp': SdcppManifest
   'mlx': MlxManifest
   'foundry-local': FoundryLocalManifest
@@ -747,6 +755,31 @@ export function manifestKinds(layout: DataLayout): {
               throw new Error('Atomic Engine release changed: ' + release.tag)
           }
         },
+      },
+    },
+    'splash': {
+      label: 'Splash manifest',
+      url: 'https://raw.githubusercontent.com/AtomicBot-ai/atomic-chat-conf/main/backends/splash-manifest.json',
+      urlEnv: 'ATOMIC_SPLASH_MANIFEST_URL',
+      parse: (data) => parseSplashManifest(data, CORE_VERSION),
+      parseCached: (data) => parseCachedSplashManifest(data, CORE_VERSION),
+      cacheFile: join(layout.provider('splash').root, 'splash-manifest.cache.json'),
+      immutableSource: {
+        url(value) {
+          const url = new URL(value)
+          if (
+            !['https:', 'file:'].includes(url.protocol) ||
+            url.username ||
+            url.password ||
+            url.hash ||
+            url.search ||
+            (url.protocol === 'file:' &&
+              (url.hostname || !value.startsWith('file:///') || url.pathname.startsWith('//')))
+          )
+            throw new Error('Expected HTTPS or a local Splash manifest file URL.')
+          return url.href
+        },
+        cacheDocument: rememberSplashReleases,
       },
     },
     'strata': {
@@ -890,7 +923,9 @@ export class EngineManifestSource<T> {
       const accepted = { manifest, document: this.kind.immutableSource ? document : manifest }
       if (this.kind.immutableSource) {
         const previous = this.memory ?? (await this.readCache())
-        if (previous) this.kind.immutableSource.check(previous, accepted)
+        if (previous) this.kind.immutableSource.check?.(previous, accepted)
+        if (this.kind.immutableSource.cacheDocument)
+          accepted.document = this.kind.immutableSource.cacheDocument(previous?.document, document)
       }
       const fetchedAt = now()
       this.memory = { fetchedAt, ...accepted }

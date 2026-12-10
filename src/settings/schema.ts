@@ -1,3 +1,4 @@
+import splashSchema from './schema/splash.json' with { type: 'json' }
 import atomicSchema from './schema/atomic-engine.json' with { type: 'json' }
 import strataSchema from './schema/strata.json' with { type: 'json' }
 /**
@@ -45,6 +46,7 @@ export const LOCAL_PROVIDER_IDS: readonly LocalProviderId[] = [
   'geniex',
   'fastflowlm',
   'strata',
+  'splash',
   'atomic-engine',
 ]
 
@@ -84,6 +86,7 @@ const SCHEMAS: Record<LocalProviderId, readonly SettingDescriptor[]> = {
   'fastflowlm': toDescriptors('fastflowlm', fastflowlmSchema),
   'atomic-engine': toDescriptors('atomic-engine', atomicSchema),
   'strata': toDescriptors('strata', strataSchema),
+  'splash': toDescriptors('splash', splashSchema),
   'geniex': toDescriptors('geniex', geniexSchema),
 }
 
@@ -279,6 +282,17 @@ export const CANONICAL_VALUE_TYPES: Record<LocalProviderId, Readonly<Record<stri
   'sglang': SGLANG_VALUE_TYPES,
   'foundry-local': FOUNDRY_LOCAL_VALUE_TYPES,
   'litert-lm': LITERT_LM_VALUE_TYPES,
+  'splash': {
+    context_length: 'number',
+    max_memory_mib: 'number',
+    parallel_requests: 'number',
+    cache_disk_mib: 'number',
+    timeout: 'number',
+    kv_format: 'string',
+    vision: 'string',
+    persistent_cache: 'boolean',
+    ane: 'boolean',
+  },
   'atomic-engine': { context_length: 'number', timeout: 'number', mtp: 'boolean' },
   'strata': {
     context_length: 'number',

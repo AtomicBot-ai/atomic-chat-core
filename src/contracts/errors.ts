@@ -284,6 +284,7 @@ export const ERROR_CODES = [
   ...DIFFUSION_ERROR_CODES,
   ...AUDIO_ERROR_CODES,
   ...MANAGED_ERROR_CODES,
+  'SPLASH_OPERATION_CONFLICT',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 

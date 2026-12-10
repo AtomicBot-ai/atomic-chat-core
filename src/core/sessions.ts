@@ -32,6 +32,7 @@ export interface LocalSessionsDeps {
   runtime: (provider: LocalProviderId) => LocalRuntime
   /** Throws once the owning core is stopping; checked again inside the serialized transition. */
   assertRunning: () => void
+  guardLoad?: (provider: LocalProviderId, modelId: string) => Promise<() => void>
   increaseCtx: (provider: LocalProviderId, modelId: string, reason?: string) => Promise<CtxIncreaseResult>
   recreateSession: (provider: LocalProviderId, modelId: string) => Promise<RecreateResult>
   /**
@@ -108,8 +109,11 @@ export class LocalSessions {
         if (this.claimingModels.get(key) === pending) this.claimingModels.delete(key)
       }
     }
-    const created = !runtime.findSession(modelId) && !runtime.isLoading(modelId)
+    const previous = runtime.findSession(modelId)
+    const created = !previous && !runtime.isLoading(modelId)
+    let release: (() => void) | undefined
     try {
+      release = await this.deps.guardLoad?.(provider, modelId)
       throwIfLoadCancelled(cancel.signal)
       await assertNotLoadedByLegacy(this.deps.layout, modelId)
       // `options` came off the wire; the signal is the core's own and overrides whatever it carried.
@@ -123,7 +127,11 @@ export class LocalSessions {
       }
       // The answer is decided: from here a cancel finds nothing pending and the caller unloads.
       cancel.release()
-      return { session, created }
+      return {
+        session,
+        created:
+          created || (provider === 'splash' && !!previous && previous.generation !== session.generation),
+      }
     } catch (e) {
       // Never release the claim over a live process: a joined reload, or an unload that failed.
       if (created && !runtime.findSession(modelId)) {
@@ -131,6 +139,8 @@ export class LocalSessions {
         this.modelClaims.delete(key)
       }
       throw e
+    } finally {
+      release?.()
     }
   }
 
@@ -159,7 +169,9 @@ export class LocalSessions {
 
   localTarget(provider: LocalProvider, modelId: string): LocalTarget | undefined {
     const runtime = this.deps.runtimes.get(provider)
-    const owned = runtime?.list().find((s) => modelIdsMatch(s.model_id, modelId))
+    const owned =
+      runtime?.list().find((s) => modelIdsMatch(s.model_id, modelId)) ??
+      (provider === 'splash' ? runtime?.findSession(modelId) : undefined)
     if (owned)
       return toLocalTarget(
         provider,

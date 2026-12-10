@@ -41,6 +41,7 @@ const OWNED_BY: Record<LocalProvider, string> = {
   'fastflowlm': 'fastflowlm',
   'atomic-engine': 'atomic-engine',
   'strata': 'strata',
+  'splash': 'splash',
 }
 
 /** What a declared session (`LocalTarget.policy`) says about itself, for `/muse-code/models`. */
