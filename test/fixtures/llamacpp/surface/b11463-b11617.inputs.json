@@ -859,7 +859,7 @@
       },
       {
         "sha": "8bb3cf0d216a5ae48360179f2931daf284be4d01",
-        "subject": "hexagon: optimize CPY/CONCAT \u2014 round 3, short-rows edition (#30341)",
+        "subject": "hexagon: optimize CPY/CONCAT — round 3, short-rows edition (#30341)",
         "files": [
           "ggml/src/ggml-hexagon/ggml-hexagon.cpp",
           "ggml/src/ggml-hexagon/htp/CMakeLists.txt",
@@ -2360,6 +2360,12 @@
         "deletions": 0
       },
       {
+        "path": "tools/mtmd/clip.cpp",
+        "exists": true,
+        "additions": 128,
+        "deletions": 16
+      },
+      {
         "path": "tools/mtmd/mtmd-model.cpp",
         "exists": false,
         "additions": 0,
@@ -2510,8 +2516,8 @@
         "candidate": 6
       },
       "error.projector.unknown-type": {
-        "pin": 0,
-        "candidate": 0
+        "pin": 4,
+        "candidate": 4
       },
       "error.corrupt.incomplete": {
         "pin": 1,

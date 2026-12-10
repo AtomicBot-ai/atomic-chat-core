@@ -318,6 +318,20 @@ export function checkInvocations(contract, invocations) {
 
 const short = (sha) => sha.slice(0, 10)
 
+/** Gather all layouts of this engine to count strings across a rename. Check only the candidate's layout. */
+export function watchedPaths(contract, build = null) {
+  const upstream = contract.upstream
+  return (upstream?.watched_paths ?? []).filter(({ path }) => {
+    const rule = upstream.watched_path_rules?.[path]
+    if (rule === false) return false
+    if (!rule || build === null) return true
+    return (
+      (rule.from_build === undefined || build >= rule.from_build) &&
+      (rule.below_build === undefined || build < rule.below_build)
+    )
+  })
+}
+
 /**
  * Commits between the pin and the candidate whose subject announces a removal, a rename or a
  * deprecation (the contract's `release_note_keywords`; each ggml-org build's release note is its
@@ -325,12 +339,12 @@ const short = (sha) => sha.slice(0, 10)
  * commit's files are known, and that nobody has read yet (the contract's `reviewed_commits`, by full
  * sha: an info naming why it leaves core alone); everything below a warn is summed up in one finding.
  */
-export function checkReleaseNotes(contract, upstream) {
+export function checkReleaseNotes(contract, upstream, build = null) {
   const keywords = (contract.upstream?.release_note_keywords ?? []).map((k) => ({
     ...k,
     re: new RegExp(k.pattern, 'i'),
   }))
-  const watched = (contract.upstream?.watched_paths ?? []).map((w) => w.path)
+  const watched = watchedPaths(contract, build).map((w) => w.path)
   const reviewed = new Map((contract.upstream?.reviewed_commits ?? []).map((r) => [r.sha, r.why]))
   const findings = []
   const others = []
@@ -403,9 +417,9 @@ export const watches = (watched, file) =>
  * and the strings counted in the watched files go blind for it. A watched folder counts every file
  * under it.
  */
-export function checkWatched(contract, upstream) {
+export function checkWatched(contract, upstream, build = null) {
   const findings = []
-  for (const { path, why } of contract.upstream?.watched_paths ?? []) {
+  for (const { path, why } of watchedPaths(contract, build)) {
     const stat = upstream.watched.find((w) => w.path === path)
     if (!stat) {
       findings.push(finding('upstream.watched_paths', path, 'error', `${path} was not compared`))
@@ -608,9 +622,9 @@ export function buildReport(contract, inputs, { now, contractSha256 } = {}) {
   const strings = Array.isArray(contract.strings) && contract.strings.length > 0
   if (!strings) skipped['upstream.contract_strings'] = 'the contract lists no strings yet'
   if (upstream.available) {
-    findings.push(...checkWatched(contract, upstream))
+    findings.push(...checkWatched(contract, upstream, build))
     findings.push(...(checkStrings(contract, upstream) ?? []))
-    findings.push(...checkReleaseNotes(contract, upstream))
+    findings.push(...checkReleaseNotes(contract, upstream, build))
   } else {
     for (const check of [
       'upstream.watched_paths',

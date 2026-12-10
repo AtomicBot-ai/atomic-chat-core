@@ -2,6 +2,12 @@
   "engine": "llamacpp-upstream",
   "contract": "test/fixtures/llamacpp/engine-contract.json",
   "default_repo": "ggml-org/llama.cpp",
+  "upstream": {
+    "watched_path_rules": {
+      "tools/mtmd/clip.cpp": { "below_build": 12211 },
+      "tools/mtmd/mtmd-model.cpp": { "from_build": 12211 }
+    }
+  },
   "platforms": [
     {
       "platform": "linux-x64",
