@@ -104,6 +104,25 @@ describe('MlxRuntime', () => {
     expect(journal.list().map((record) => record.provider)).toEqual(['mlx'])
   })
 
+  it('keeps the session loading after uvicorn starts until /health confirms model readiness', async () => {
+    await writeMlxModel('m')
+    const probes: Array<{ url: string; sessions: number }> = []
+    const r = runtime(
+      {},
+      {},
+      {
+        fetch: async (url) => {
+          probes.push({ url: String(url), sessions: r.list().length })
+          return Response.json({ status: 'healthy', model_ready: probes.length >= 2 })
+        },
+      }
+    )
+    const session = await r.load('m')
+    const loading = { url: `http://127.0.0.1:${session.port}/health`, sessions: 0 }
+    expect(probes).toEqual([loading, loading])
+    expect(r.list()).toHaveLength(1)
+  })
+
   it('gives mlx-server the llama.cpp answer cap inside the window, and keeps a cap the user set', async () => {
     await writeMlxModel('long')
     await writeMlxModel('short', { max_position_embeddings: 8192 })
@@ -560,12 +579,23 @@ describe('MlxRuntime', () => {
     const script = [
       "console.error('Loading model')",
       "console.error('INFO:     Uvicorn running on http://127.0.0.1:1 (Press CTRL+C to quit)')",
-      "setTimeout(() => console.log('INFO:     127.0.0.1:50000 - POST /v1/chat/completions 200 OK'), 30)",
+      `require('node:fs').watchFile(${JSON.stringify(join(data.root, 'emit-late-line'))}, { interval: 20 }, (stat) => {
+        if (stat.size > 0) console.log('INFO:     127.0.0.1:50000 - POST /v1/chat/completions 200 OK')
+      })`,
       'setInterval(() => {}, 1000)',
     ].join('; ')
-    const r = runtime({}, {}, { backendOutput: (line) => received.push(line), spawn: scriptSpawn(script) })
+    const r = runtime(
+      {},
+      {},
+      {
+        fetch: async () => Response.json({ status: 'healthy' }),
+        backendOutput: (line) => received.push(line),
+        spawn: scriptSpawn(script),
+      }
+    )
 
     await r.load('m', { logPath, verbose: true })
+    await writeFile(join(data.root, 'emit-late-line'), 'ready')
     await waitFor(() => received.length === 3)
 
     const tagged = { provider: 'mlx', model: 'm' }

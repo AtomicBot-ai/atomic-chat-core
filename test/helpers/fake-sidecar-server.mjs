@@ -83,7 +83,7 @@ if (mode === 'hang') {
       })
       res.end(payload)
     }
-    if (req.url === '/health') return send(200, { status: 'ok' })
+    if (req.url === '/health') return send(200, { status: kind === 'mlx' ? 'healthy' : 'ok' })
     if (kind === 'fm' && apiKey && req.headers.authorization !== `Bearer ${apiKey}`)
       return send(401, {
         error: {
