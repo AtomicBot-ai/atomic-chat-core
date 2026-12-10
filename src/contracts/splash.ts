@@ -240,6 +240,7 @@ export interface SplashMaintenanceConfirmation {
   revision: number
   dependencies: SplashBinding[]
   executor_pid?: number
+  /** A UUID saved before confirmation for a reserved generation or source removal. */
   permit?: string
 }
 

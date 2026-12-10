@@ -122,6 +122,15 @@ export async function wireSplash(options: Options) {
     const registry = options.registry(provider)
     return registry ? [modelDirFromId(registry.modelsDir, modelId)] : []
   }
+  const sameRemovalOwner = (source: SplashOwnerKey, other: SplashOwnerKey) => {
+    if (source.model_id !== other.model_id || other.provider === 'external') return false
+    const [directory] = ownerDirectory(source.provider, source.model_id)
+    return !!directory && ownerDirectory(other.provider, other.model_id).includes(directory)
+  }
+  const usesOwner = (request: SplashMaintenanceRequest, owner: SplashOwnerKey) =>
+    ownerKey(owner) === ownerKey(request.owner) ||
+    (request.action === 'remove' && sameRemovalOwner(request.owner, owner))
+
   const guard = async (descriptor: SplashVariantDescriptor) => {
     const { reservation_id: reservation, owner } = descriptor
     if (reservation) maintenance.reservation(reservation, owner)
@@ -319,7 +328,7 @@ export async function wireSplash(options: Options) {
       .localBindings()
       .filter(
         ({ owner: value, model_id, variant_id }) =>
-          ownerKey(value) === ownerKey(owner) &&
+          (request ? usesOwner(request, value) : ownerKey(value) === ownerKey(owner)) &&
           (request?.action !== 'detach' ||
             (request.binding.model_id === model_id && request.binding.variant_id === variant_id))
       )
@@ -579,7 +588,7 @@ export async function wireSplash(options: Options) {
                   operations.localBindings().map(async (binding) => ({
                     binding,
                     hit:
-                      ownerKey(binding.owner) === ownerKey(request.owner) ||
+                      usesOwner(request, binding.owner) ||
                       overlap(scope, await resources(pathsOf(binding.descriptor))),
                   }))
                 )
@@ -659,7 +668,7 @@ export async function wireSplash(options: Options) {
         const pending = operations.pending()
         for (const operation of pending) {
           if (
-            ownerKey(operation.descriptor.owner) === ownerKey(request.owner) ||
+            usesOwner(request, operation.descriptor.owner) ||
             overlap(scope, await resources(pathsOf(operation.descriptor)))
           ) {
             const stopped = await operations.cancel(operation.id)
@@ -672,10 +681,7 @@ export async function wireSplash(options: Options) {
           const possible = operations.sourceDescriptors(hold.modelId)
           if (possible.length === 0) return false
           for (const descriptor of possible) {
-            if (
-              ownerKey(descriptor.owner) === ownerKey(request.owner) ||
-              overlap(scope, await resources(pathsOf(descriptor)))
-            )
+            if (usesOwner(request, descriptor.owner) || overlap(scope, await resources(pathsOf(descriptor))))
               return false
           }
         }

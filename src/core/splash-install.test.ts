@@ -288,6 +288,26 @@ it.skipIf(process.platform === 'win32').each(['commit', 'rollback'] as const)(
         await vi.waitFor(() => expect(after.operations.get(second.operation_id).phase).toBe('installed'), {
           timeout: 5000,
         })
+        const removal = await after.maintenance.begin({
+          action: 'remove',
+          request_id: 'preview-source-removal',
+          owner: { ...owner, provider: 'llamacpp', variant_id: 'model-removal' },
+          expected_version: createHash('sha256').update(currentMarker).digest('hex'),
+        })
+        expect(removal.dependencies.map(({ model_id }) => model_id).sort()).toEqual(
+          [descriptor.model_id, secondDescriptor.model_id].sort()
+        )
+        await expect(
+          after.maintenance.confirm(removal.operation_id, {
+            revision: removal.revision,
+            dependencies: removal.dependencies.slice(0, 1),
+            executor_pid: process.pid,
+            permit: randomUUID(),
+          })
+        ).rejects.toMatchObject({ code: 'SPLASH_OPERATION_CONFLICT' })
+        expect(await readFile(marker, 'utf8')).toBe(currentMarker)
+        expect(after.operations.bindings()).toHaveLength(2)
+
         const shared = await after.maintenance.begin({
           action: 'replace',
           request_id: 'shared-replacement',

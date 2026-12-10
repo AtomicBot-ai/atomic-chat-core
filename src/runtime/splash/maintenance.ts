@@ -456,14 +456,16 @@ export class SplashMaintenanceService {
     body(raw, [])
     return this.serial.run(async () => {
       const row = this.find(this.journal, id)
-      if (!reservesGeneration(row.request)) throw conflict('This operation has no generation reservation.')
+      const sourceRemoval = row.request.action === 'remove'
+      if (!sourceRemoval && !reservesGeneration(row.request))
+        throw conflict('This operation has no cancellable source removal or generation reservation.')
       if (row.state.phase === 'finished' && row.state.decision === 'rollback')
         return structuredClone(row.state)
       if (!['reserved', 'awaiting-confirmation'].includes(row.state.phase))
-        throw conflict('Finish this Splash installation using its recorded decision.')
+        throw conflict('Finish this Splash operation using its recorded decision.')
       if (row.request.action === 'install' && (await this.options.inspect(row.request)).version !== null)
         throw conflict('The first Splash generation already has a published model.yml.')
-      await this.options.discardInstall?.(id)
+      if (!sourceRemoval) await this.options.discardInstall?.(id)
       return structuredClone(
         (
           await this.update(row, (next) => {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { SplashMaintenanceRequest } from '../../contracts/index.js'
@@ -72,25 +73,35 @@ it('recovers without a decision as a durable rollback and rejects a late commit'
         executorState: async () => executorState,
       })
     const before = await open()
+    const cancelled = await before.begin({ ...request, request_id: 'cancel-before-confirm' })
+    await before.cancelInstall(cancelled.operation_id, {})
+    await expect(
+      before.confirm(cancelled.operation_id, {
+        revision: cancelled.revision,
+        dependencies: cancelled.dependencies,
+        executor_pid: 1234,
+        permit: randomUUID(),
+      })
+    ).rejects.toMatchObject({ code: 'SPLASH_OPERATION_CONFLICT' })
     const preview = await before.begin(request)
-    const authorized = await before.confirm(preview.operation_id, {
+    const permit = randomUUID()
+    await before.confirm(preview.operation_id, {
       revision: preview.revision,
       dependencies: preview.dependencies,
       executor_pid: 1234,
+      permit,
     })
     const recovered = await open()
     expect(recovered.get(preview.operation_id)).toMatchObject({ phase: 'decided', decision: 'rollback' })
-    await expect(
-      recovered.decide(preview.operation_id, { permit: authorized.permit!, ready: true })
-    ).rejects.toMatchObject({ code: 'SPLASH_OPERATION_CONFLICT' })
+    await expect(recovered.decide(preview.operation_id, { permit, ready: true })).rejects.toMatchObject({
+      code: 'SPLASH_OPERATION_CONFLICT',
+    })
     expect(() => recovered.assertAvailable([{ path: '/models/owner' }])).toThrow()
     await expect(
-      recovered.finish(preview.operation_id, { permit: authorized.permit!, executor_pid: 1235 })
+      recovered.finish(preview.operation_id, { permit, executor_pid: 1235 })
     ).rejects.toMatchObject({ code: 'BACKEND_IN_USE' })
     executorState = 'dead'
-    expect(
-      await recovered.finish(preview.operation_id, { permit: authorized.permit!, executor_pid: 1235 })
-    ).toMatchObject({
+    expect(await recovered.finish(preview.operation_id, { permit, executor_pid: 1235 })).toMatchObject({
       phase: 'finished',
       decision: 'rollback',
     })
