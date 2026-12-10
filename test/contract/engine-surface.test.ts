@@ -26,6 +26,7 @@ import {
   parseNumstat,
   renderMarkdown,
   versionCommit,
+  watchedPaths,
   watches,
 } from '../../scripts/lib/engine-surface.mjs'
 import type { SurfaceContract, SurfaceInputs, SurfaceUpstream } from '../../scripts/lib/engine-surface.mjs'
@@ -306,6 +307,26 @@ describe('the watched paths', () => {
     files: ['tools/mtmd/clip.cpp', 'tools/mtmd/mtmd-model.cpp'],
   }
 
+  it('checks the projector source for the engine and build that produced the candidate', () => {
+    const model = 'tools/mtmd/mtmd-model.cpp'
+    const config = JSON.parse(readFileSync('.github/engine-candidate/atomic-prism.json', 'utf8'))
+    const prism = {
+      ...contract,
+      engine: config.engine,
+      upstream: { ...contract.upstream, ...config.upstream },
+    }
+    const projectors = (c: SurfaceContract, build?: number) =>
+      watchedPaths(c, build)
+        .map(({ path }) => path)
+        .filter((path) => path.startsWith('tools/mtmd/'))
+
+    expect(projectors(contract)).toEqual([clip.path, model])
+    expect(projectors(contract, 12210)).toEqual([clip.path])
+    expect(projectors(contract, 12211)).toEqual([model])
+    expect(projectors(prism)).toEqual([clip.path])
+    expect(projectors(prism, 12335)).toEqual([clip.path])
+  })
+
   it('warns when the range removes a watched file', () => {
     expect(
       check({
@@ -544,12 +565,14 @@ function goldenInputs(): SurfaceInputs {
 describe('golden: b11463 → b11617', () => {
   const report = buildReport(contract, goldenInputs(), { now: '2026-10-15T00:00:00.000Z' })
 
-  // The contract watches tools/mtmd/mtmd-model.cpp, which upstream #31865 made out of clip.cpp long
-  // after b11617, so this range has neither the file nor `unknown projector type` in the watched files.
-  it('warns only about the watched file this range predates, now that core no longer sends --defrag-thold', () => {
-    expect(report.status).toBe('warn')
-    expect(ids(report.findings, 'warn')).toEqual(['upstream.watched_paths/tools/mtmd/mtmd-model.cpp'])
-    expect(ids(report.findings, 'info')).toContain('upstream.contract_strings/error.projector.unknown-type')
+  it('counts the projector error in clip.cpp on both builds before the ggml-org rename', () => {
+    expect(report.status).toBe('pass')
+    const capture = goldenInputs().upstream
+    expect(capture?.available && capture.strings?.['error.projector.unknown-type']).toEqual({
+      pin: 4,
+      candidate: 4,
+    })
+    expect(ids(report.findings, 'info')).toContain('upstream.watched_paths/tools/mtmd/clip.cpp')
     expect(report.counts).toMatchObject({ break: 0, error: 0 })
     expect(ids(report.findings, 'info')).toEqual(
       expect.arrayContaining([
@@ -584,20 +607,20 @@ describe('report.md for each engine the check knows', () => {
 
   it('names the engine and where its pin came from', () => {
     expect(heading('llamacpp-upstream', 'list')).toEqual([
-      '# llama.cpp surface: b11617 against b11463 — WARN',
+      '# llama.cpp surface: b11617 against b11463 — PASS',
       '- Pin: the release list',
     ])
     expect(heading('atomic-prism', 'prism-manifest')[1]).toBe('- Pin: prism-manifest')
     expect(heading('sd-cpp', 'sdcpp-manifest')).toEqual([
-      '# stable-diffusion.cpp surface: b11617 against b11463 — WARN',
+      '# stable-diffusion.cpp surface: b11617 against b11463 — PASS',
       "- Pin: conf's sd.cpp manifest",
     ])
     expect(heading('audio-cpp', 'audiocpp-manifest')).toEqual([
-      '# audio.cpp surface: b11617 against b11463 — WARN',
+      '# audio.cpp surface: b11617 against b11463 — PASS',
       "- Pin: conf's audio.cpp manifest",
     ])
     expect(heading('mlx', 'mlx-manifest')).toEqual([
-      '# mlx-server surface: b11617 against b11463 — WARN',
+      '# mlx-server surface: b11617 against b11463 — PASS',
       "- Pin: conf's MLX manifest",
     ])
     expect(heading(undefined, 'override')[1]).toBe('- Pin: given')

@@ -2428,6 +2428,14 @@
   ],
   "upstream": {
     "repo": "ggml-org/llama.cpp",
+    "watched_path_rules": {
+      "tools/mtmd/clip.cpp": {
+        "below_build": 12211
+      },
+      "tools/mtmd/mtmd-model.cpp": {
+        "from_build": 12211
+      }
+    },
     "watched_paths": [
       {
         "path": "common/arg.cpp",
@@ -2464,6 +2472,10 @@
       {
         "path": "tools/server/server-chat.cpp",
         "why": "reasoning_content"
+      },
+      {
+        "path": "tools/mtmd/clip.cpp",
+        "why": "unknown projector type"
       },
       {
         "path": "tools/mtmd/mtmd-model.cpp",
