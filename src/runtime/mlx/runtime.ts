@@ -39,6 +39,7 @@ import type {
 import {
   backendOutputReporter,
   closeLogStream,
+  isReadyLogLine,
   openLogStream,
   randomFreePort,
   redactArgs,
@@ -123,6 +124,7 @@ export interface MlxRuntimeOptions {
    */
   unifiedMemory?: () => Promise<{ totalMemoryBytes: number } | undefined>
   /** Test seams. */
+  fetch?: typeof fetch
   spawn?: typeof spawnAndAwaitReady
   exists?: (path: string) => boolean
 }
@@ -369,6 +371,7 @@ export class MlxRuntime implements LocalRuntime {
       'info',
       `starting ${win32.basename(exe)} for mlx/${modelId}: ${redactArgs(args).join(' ')}`
     )
+    let serverStarted = false
     let started
     try {
       started = await (this.options.spawn ?? spawnAndAwaitReady)(
@@ -377,12 +380,31 @@ export class MlxRuntime implements LocalRuntime {
           timeoutMs: timeoutSecs * 1000,
           signal: this.table.signal,
           ...(opts.signal ? { cancelSignal: opts.signal } : {}),
-          streamReadyMarkers: { stdout: MLX_STDOUT_READY_MARKERS, stderr: MLX_STDERR_READY_MARKERS },
+          // Since mlx-vlm v0.8.4 uvicorn can listen while --model is still preloading.
+          readyMarkers: [],
+          healthCheck: async () => {
+            if (!serverStarted) return false
+            const res = await (this.options.fetch ?? fetch)(`http://127.0.0.1:${port}/health`, {
+              signal: AbortSignal.timeout(1000),
+              redirect: 'error',
+            })
+            if (!res.ok) return false
+            const health = (await res.json()) as { status?: string; model_ready?: boolean } | null
+            // The synchronous v0.7.12 pin reports healthy only after loading and omits model_ready.
+            return (
+              health?.status === 'healthy' &&
+              (health.model_ready === undefined || health.model_ready === true)
+            )
+          },
           // The plugin killed a server that did not come up at once, without a grace period.
           timeoutGraceMs: 0,
           timeoutError: (stderr) => mlxTimeout(timeoutSecs, stderr),
           classifyExit: (_exit, stderr) => classifyMlxStderr(stderr),
           onLine: (stream, line) => {
+            if (!serverStarted) {
+              const markers = stream === 'stdout' ? MLX_STDOUT_READY_MARKERS : MLX_STDERR_READY_MARKERS
+              serverStarted = isReadyLogLine(line.toLowerCase(), markers)
+            }
             logStream?.write(`[${stream}] ${line}\n`)
             if (opts.verbose)
               this.emit('core:log', { level: 'debug', msg: `[mlx/${modelId}][${stream}] ${line}` })

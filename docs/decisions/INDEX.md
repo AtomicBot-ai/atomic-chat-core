@@ -21,6 +21,7 @@ add a new one that says which record it supersedes.
 - **2026-12-09** — [Reserve a first Splash owner before publishing it](2026-12-09-reserve-a-first-splash-owner-before-publishing.md)
 - **2026-12-09** — [Verify Splash bindings through owner recovery](2026-12-09-verify-splash-bindings-through-owner-recovery.md)
 - **2026-12-09** — [Manage Splash with pinned bundles and local bindings](2026-12-09-manage-splash-with-pinned-bundles-and-local-bindings.md)
+- **2026-12-08** — [Distinguish rejected llama.cpp arguments from unclassified exits](2026-12-08-classify-llamacpp-exit-output.md)
 
 - **2026-12-04** — [Add Atomic Engine as a local GGUF provider](2026-12-04-add-atomic-engine.md)
 - **2026-12-03** — [Classify synchronous and asynchronous device probe spawn failures alike](2026-12-03-classify-device-probe-spawn-failures.md)
@@ -109,6 +110,7 @@ add a new one that says which record it supersedes.
 - **2026-10-29** — [Refuse unknown chat roles and mixed embedding inputs before a local engine](2026-10-29-refuse-unknown-chat-roles-and-mixed-embedding-inputs.md) — `validate.ts`: chat roles `system`/`developer`/`user`/`assistant`/`tool` (`messages[i].role`), Responses message roles (`input[i].role`), embeddings `input` all token ids, all token arrays, or strings and input items (`param: input`); local engines only, the embedding module before it starts.
 - **2026-10-28** — [Report unknown embedding models without chat sessions](2026-10-28-report-unknown-embedding-models-without-chat-sessions.md)
 
+- **2026-10-28** — [Name the tensor split when llama.cpp's meta backend aborts](2026-10-28-name-the-tensor-split-when-it-aborts.md) — any stream mentioning `ggml-backend-meta.cpp` (llama.cpp builds that device only for `-sm tensor`) gets `TENSOR_SPLIT_FAILED_MESSAGE` under `LLAMA_CPP_PROCESS_ERROR`; a crash exit upgrades only the generic message, so it survives SIGABRT (ATO-556).
 - **2026-10-27** — [GenieX runs in a host mode of the core binary with generation in a Worker](2026-10-27-geniex-runs-in-a-host-mode-with-generation-in-a-worker.md) — `geniex-host probe|inspect|serve`; the library in a Bun Worker bound by `bun:ffi` (`worker.ts` and `ffi-bun.ts` allow-listed), a synchronous token callback posting to the main thread, a cancel flag in a `SharedArrayBuffer`; the Worker bundled as its own entry of each binary; tool calls, thinking and a JSON-schema grammar handled by the host; unverified on hardware until the spike.
 - **2026-10-27** — [GenieX builds are Qualcomm's SDK zips from its S3 mirror, gated by our own ABI number, with the HTP bundle loaded from the build folder](2026-10-27-geniex-builds-are-qualcomm-sdk-zips-with-an-abi-number.md) — explicit S3-mirror or GitHub-release URLs with sha256 in conf, `abi` the core must bind, only `lib/**` kept, probed before the swap with the devices recorded; the provider on Snapdragon X Elite and X2 Elite only, by the processor string.
 - **2026-10-27** — [Codex runs on a profile of its own; the shared config.toml is only repaired](2026-10-27-codex-runs-on-a-profile-of-its-own.md) — `launch codex` runs `codex --profile atomic-chat` (Codex ≥ 0.134) on `<codex_home>/atomic-chat.config.toml`, ours iff it starts with `# Managed by Atomic Chat`; the managed regions earlier versions put into `config.toml` are removed only when every one is recognised and the result parses (else a conflict, file untouched), with a never-overwritten backup; `smol-toml` added; the `codex__*` app fixtures retired.
@@ -352,3 +354,4 @@ add a new one that says which record it supersedes.
 - [Let a vanished donor DLL fall through to the next CUDA runtime source](2026-11-29-a-vanished-donor-dll-falls-through-to-the-next-cuda-runtime-source.md)
 - [2026-12-02 — Preserve the spawn error cause on LiteRT-LM host probe failures](2026-12-02-preserve-host-spawn-cause-on-litert-lm-probe-errors.md)
 - [Recover regenerated Python caches in installed Strata bundles](2026-12-02-recover-regenerated-strata-python-caches.md)
+- [Wait for MLX model readiness before exposing a session](2026-12-10-mlx-model-readiness.md)

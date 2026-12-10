@@ -13,6 +13,9 @@ export interface MirrorWhitelistEntry {
 
 export declare const MIRROR_WHITELIST: readonly MirrorWhitelistEntry[]
 
+/** A fork can exclude a path or limit it to a range of its builds. Unlisted paths apply to every build. */
+export type WatchedPathRules = Record<string, false | { from_build?: number; below_build?: number }>
+
 /** The engine contract as the surface diff reads it: the `-h` part plus assets, upstream, strings. */
 export interface SurfaceContract extends ContractLike {
   schema?: string
@@ -24,6 +27,7 @@ export interface SurfaceContract extends ContractLike {
   upstream?: {
     repo?: string
     watched_paths: Array<{ path: string; why: string }>
+    watched_path_rules?: WatchedPathRules
     release_note_keywords: Array<{ pattern: string; severity: 'warn' | 'info' }>
     /** Commits whose release-note warn someone has read: full sha and why core is unaffected. */
     reviewed_commits?: Array<{ sha: string; why: string }>
@@ -184,15 +188,21 @@ export declare function checkInvocations(
   contract: SurfaceContract,
   invocations: readonly Invocation[]
 ): Finding[]
+export declare function watchedPaths(
+  contract: SurfaceContract,
+  build?: number | null
+): Array<{ path: string; why: string }>
 export declare function checkReleaseNotes(
   contract: SurfaceContract,
-  upstream: Extract<SurfaceUpstream, { available: true }>
+  upstream: Extract<SurfaceUpstream, { available: true }>,
+  build?: number | null
 ): Finding[]
 /** A watched path covers a file: the file itself, or every file under a watched folder (`dir/`). */
 export declare function watches(watched: string, file: string): boolean
 export declare function checkWatched(
   contract: SurfaceContract,
-  upstream: Extract<SurfaceUpstream, { available: true }>
+  upstream: Extract<SurfaceUpstream, { available: true }>,
+  build?: number | null
 ): Finding[]
 export declare function countStrings(
   contract: Pick<SurfaceContract, 'strings'>,

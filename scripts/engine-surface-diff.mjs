@@ -39,6 +39,7 @@ import {
   buildReport,
   countStrings,
   invocationKey,
+  watchedPaths,
   watches,
   MIRROR_WHITELIST,
   parseBinaryVersion,
@@ -369,7 +370,7 @@ async function upstreamDiff(contract, candidate, pin, upstreamRepo, gitDir) {
  * fetched, in one batch. Reused across runs from the cache.
  */
 function gitDiff(contract, { base, head, candidate, pin, upstreamRepo, gitDir }) {
-  const watched = (contract.upstream?.watched_paths ?? []).map((w) => w.path)
+  const watched = watchedPaths(contract).map((w) => w.path)
   // History from two days before the older release (leejet's, for a build cut from one): enough for
   // `log base..head` either way round.
   const dates = [pin, candidate]
@@ -507,7 +508,7 @@ async function compareApi(contract, base, head, upstreamRepo) {
     truncated: (data.total_commits ?? commits.length) > commits.length || files.length >= 300,
     total_commits: data.total_commits ?? commits.length,
     commits: commits.reverse(),
-    watched: (contract.upstream?.watched_paths ?? []).map(({ path }) => {
+    watched: watchedPaths(contract).map(({ path }) => {
       const changed = files.filter((f) => watches(path, f.filename))
       return {
         path,

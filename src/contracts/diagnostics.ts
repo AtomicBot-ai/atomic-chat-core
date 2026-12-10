@@ -52,6 +52,8 @@ export const FAILURE_OPERATION_DETAILS = [
   'mlx_resources_binary_missing',
   'foundry_local_library_not_loaded',
   'foundry_local_host_stopped_before_ready',
+  'llamacpp_argument_rejected',
+  'llamacpp_unclassified_exit',
   'litert_lm_library_not_loaded',
   'litert_lm_host_stopped_before_ready',
   'docker_pull_daemon_rejected',

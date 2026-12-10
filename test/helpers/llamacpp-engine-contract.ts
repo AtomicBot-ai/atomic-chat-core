@@ -10,6 +10,8 @@
  * builds is constant and compresses exactly into `[from, until)` ranges. Upstream provider only: ik
  * and TurboQuant builds are other engines with their own flags.
  */
+import upstreamConfig from '../../.github/engine-candidate/llamacpp-upstream.json' with { type: 'json' }
+import type { WatchedPathRules } from '../../scripts/lib/engine-surface.mjs'
 import * as llamaArgs from '../../src/runtime/llamacpp/args.js'
 import { buildEmbeddingArgs } from '../../src/embedding/args.js'
 import { EMBEDDING_CONTENT_PARTS_MIN_BUILD } from '../../src/embedding/model-facts.js'
@@ -84,6 +86,7 @@ export interface EngineContract {
   upstream: {
     repo: string
     watched_paths: Array<{ path: string; why: string }>
+    watched_path_rules: WatchedPathRules
     release_note_keywords: Array<{ pattern: string; severity: 'warn' | 'info' }>
     /**
      * Commits a release-note keyword flags that someone has read and found harmless to core: full
@@ -457,6 +460,7 @@ export function deriveLlamaEngineContract(): EngineContract {
     routes: CONTRACT_ROUTES,
     upstream: {
       repo: 'ggml-org/llama.cpp',
+      ...upstreamConfig.upstream,
       watched_paths: [
         { path: 'common/arg.cpp', why: 'every flag, -h, --version and --list-devices' },
         { path: 'common/speculative.cpp', why: '--spec-type names, MTP context errors' },
@@ -470,6 +474,7 @@ export function deriveLlamaEngineContract(): EngineContract {
         { path: 'tools/server/server-common.cpp', why: 'error types → HTTP codes, media errors' },
         { path: 'tools/server/server-task.cpp', why: 'timings, usage, n_prompt_tokens / n_ctx' },
         { path: 'tools/server/server-chat.cpp', why: 'reasoning_content' },
+        { path: 'tools/mtmd/clip.cpp', why: 'unknown projector type' },
         { path: 'tools/mtmd/mtmd-model.cpp', why: 'unknown projector type' },
         { path: 'src/llama-model.cpp', why: 'architecture errors, offload and buffer-size log lines' },
         { path: 'src/llama-model-loader.cpp', why: 'missing keys, tensor count, corrupt file' },
@@ -483,6 +488,7 @@ export function deriveLlamaEngineContract(): EngineContract {
         { path: 'src/llama-arch.cpp', why: 'architecture names and GGUF keys core reads' },
         { path: 'ggml/src/ggml-backend-reg.cpp', why: 'load_backend log lines' },
         { path: 'ggml/src/gguf.cpp', why: 'invalid magic, failed to read tensor' },
+        { path: 'ggml/src/ggml-backend-meta.cpp', why: 'tensor split aborts (GGML_ABORT names this file)' },
         { path: '.github/workflows/release.yml', why: 'asset names and archive layout' },
       ],
       release_note_keywords: [
