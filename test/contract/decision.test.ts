@@ -208,32 +208,37 @@ describe('contract: a laya checkpoint folder is converted once into the core cac
 
   const cacheDir = () => join(data.root, 'decision', 'gguf-cache')
 
-  it('converts on the first start, hits the cache on the next, and keeps one entry per model', async () => {
-    await service.configure({ enabled: true, model_path: 'decision/models/laya-multilingual' })
-    const first = (await service.load()).props
-    expect(first).toMatchObject({
-      model_id: 'laya-multilingual',
-      source: 'checkpoint-dir',
-      checkpoint: { cache_dir: cacheDir(), outtype: 'f16' },
-    })
-    expect(first?.cache_path?.startsWith(cacheDir())).toBe(true)
-    expect(conversions).toHaveLength(1)
+  // This case starts the fake engine repeatedly, including a failed bind and retry on Windows.
+  it(
+    'converts on the first start, hits the cache on the next, and keeps one entry per model',
+    async () => {
+      await service.configure({ enabled: true, model_path: 'decision/models/laya-multilingual' })
+      const first = (await service.load()).props
+      expect(first).toMatchObject({
+        model_id: 'laya-multilingual',
+        source: 'checkpoint-dir',
+        checkpoint: { cache_dir: cacheDir(), outtype: 'f16' },
+      })
+      expect(first?.cache_path?.startsWith(cacheDir())).toBe(true)
+      expect(conversions).toHaveLength(1)
 
-    await service.unload()
-    expect((await service.load()).props?.checkpoint).toMatchObject({ cache_hit: true, convert_ms: 0 })
+      await service.unload()
+      expect((await service.load()).props?.checkpoint).toMatchObject({ cache_hit: true, convert_ms: 0 })
 
-    expect(conversions).toHaveLength(1)
+      expect(conversions).toHaveLength(1)
 
-    await service.configure({ convert_type: 'f32' })
-    const f32 = (await service.load()).props?.checkpoint
-    expect(f32).toMatchObject({ outtype: 'f32', cache_hit: true })
-    expect(f32?.key).not.toBe(first?.checkpoint?.key)
-    expect(conversions).toHaveLength(2)
-    await vi.waitFor(async () => expect(await readdir(cacheDir())).toEqual([f32?.key]))
+      await service.configure({ convert_type: 'f32' })
+      const f32 = (await service.load()).props?.checkpoint
+      expect(f32).toMatchObject({ outtype: 'f32', cache_hit: true })
+      expect(f32?.key).not.toBe(first?.checkpoint?.key)
+      expect(conversions).toHaveLength(2)
+      await vi.waitFor(async () => expect(await readdir(cacheDir())).toEqual([f32?.key]))
 
-    await service.configure({ model_path: '' })
-    await vi.waitFor(async () => expect(await readdir(cacheDir())).toEqual([]))
-  })
+      await service.configure({ model_path: '' })
+      await vi.waitFor(async () => expect(await readdir(cacheDir())).toEqual([]))
+    },
+    process.platform === 'win32' ? 20_000 : 5_000
+  )
 })
 
 describe('contract: an upstream decision GGUF runs on stock llama.cpp at its floor', () => {

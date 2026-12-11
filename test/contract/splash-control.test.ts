@@ -365,58 +365,63 @@ it('reserves the first Splash generation before publishing model.yml', async () 
   expect(offline).not.toHaveBeenCalled()
 })
 
-it('holds legacy model writes across core restart and refuses overlapping Splash reservations', async () => {
-  const hardware = {
-    probe: async () => ({
-      info: {
-        ...HARNESS_PROBE_INFO,
-        os_type: 'macos' as const,
-        os_name: 'macOS 26.4',
-        cpu: { ...HARNESS_PROBE_INFO.cpu, arch: 'arm64', name: 'Apple M3' },
-      },
-      warnings: [],
-    }),
-  }
-  const offline = vi.fn<typeof fetch>().mockRejectedValue(new Error('Network access forbidden by fixture'))
-  const core = await createCore({ hardware, platform: 'darwin', fetch: offline })
-  const post = (current: typeof core, suffix: string, value: unknown) =>
-    fetch(current.control.url + '/atomic/v1/models/splash/legacy-write' + suffix, {
-      method: 'POST',
-      headers: { 'authorization': 'Bearer ' + current.controlToken, 'content-type': 'application/json' },
-      body: JSON.stringify(value),
+// It opens two real Core owners, which can take more than five seconds on Windows ARM runners.
+it(
+  'holds legacy model writes across core restart and refuses overlapping Splash reservations',
+  async () => {
+    const hardware = {
+      probe: async () => ({
+        info: {
+          ...HARNESS_PROBE_INFO,
+          os_type: 'macos' as const,
+          os_name: 'macOS 26.4',
+          cpu: { ...HARNESS_PROBE_INFO.cpu, arch: 'arm64', name: 'Apple M3' },
+        },
+        warnings: [],
+      }),
+    }
+    const offline = vi.fn<typeof fetch>().mockRejectedValue(new Error('Network access forbidden by fixture'))
+    const core = await createCore({ hardware, platform: 'darwin', fetch: offline })
+    const post = (current: typeof core, suffix: string, value: unknown) =>
+      fetch(current.control.url + '/atomic/v1/models/splash/legacy-write' + suffix, {
+        method: 'POST',
+        headers: { 'authorization': 'Bearer ' + current.controlToken, 'content-type': 'application/json' },
+        body: JSON.stringify(value),
+      })
+    const owner = { provider: 'llamacpp-upstream', model_id: 'leased', variant_id: 'q4' } as const
+    const destination = join(core.registry(owner.provider).modelsDir, owner.model_id, 'model.yml')
+    const lease = { id: randomUUID(), pid: process.pid, paths: [destination] }
+    expect((await post(core, '', lease)).status).toBe(200)
+    expect((await post(core, '', lease)).status).toBe(200)
+    await core.shutdown()
+    const restarted = await createCore({ hardware, platform: 'darwin', fetch: offline })
+    const client = new CoreClient({ baseUrl: restarted.control.url, token: restarted.controlToken })
+    const reserve = { request_id: 'legacy-write-collision', action: 'install', owner } as const
+    await expect(client.beginSplashMaintenance(reserve)).rejects.toMatchObject({ code: 'BACKEND_IN_USE' })
+    await expect(
+      client.checkSplashModel({
+        descriptor: {
+          owner,
+          model_id: owner.model_id,
+          variant_id: owner.variant_id,
+          family: 'Qwen4-35B-A3B',
+          format: 'gguf',
+          quant: 'Q4_K_M',
+          language_only: true,
+          files: [],
+        },
+      })
+    ).rejects.toMatchObject({ code: 'BACKEND_IN_USE' })
+    expect((await post(restarted, '/finish', { id: lease.id, pid: process.pid })).status).toBe(200)
+    expect(await client.beginSplashMaintenance(reserve)).toMatchObject({ phase: 'reserved' })
+    const competing = { ...lease, id: randomUUID(), paths: [dirname(destination)] }
+    expect(await (await post(restarted, '', competing)).json()).toMatchObject({
+      error: { code: 'BACKEND_IN_USE' },
     })
-  const owner = { provider: 'llamacpp-upstream', model_id: 'leased', variant_id: 'q4' } as const
-  const destination = join(core.registry(owner.provider).modelsDir, owner.model_id, 'model.yml')
-  const lease = { id: randomUUID(), pid: process.pid, paths: [destination] }
-  expect((await post(core, '', lease)).status).toBe(200)
-  expect((await post(core, '', lease)).status).toBe(200)
-  await core.shutdown()
-  const restarted = await createCore({ hardware, platform: 'darwin', fetch: offline })
-  const client = new CoreClient({ baseUrl: restarted.control.url, token: restarted.controlToken })
-  const reserve = { request_id: 'legacy-write-collision', action: 'install', owner } as const
-  await expect(client.beginSplashMaintenance(reserve)).rejects.toMatchObject({ code: 'BACKEND_IN_USE' })
-  await expect(
-    client.checkSplashModel({
-      descriptor: {
-        owner,
-        model_id: owner.model_id,
-        variant_id: owner.variant_id,
-        family: 'Qwen4-35B-A3B',
-        format: 'gguf',
-        quant: 'Q4_K_M',
-        language_only: true,
-        files: [],
-      },
-    })
-  ).rejects.toMatchObject({ code: 'BACKEND_IN_USE' })
-  expect((await post(restarted, '/finish', { id: lease.id, pid: process.pid })).status).toBe(200)
-  expect(await client.beginSplashMaintenance(reserve)).toMatchObject({ phase: 'reserved' })
-  const competing = { ...lease, id: randomUUID(), paths: [dirname(destination)] }
-  expect(await (await post(restarted, '', competing)).json()).toMatchObject({
-    error: { code: 'BACKEND_IN_USE' },
-  })
-  expect(offline).not.toHaveBeenCalled()
-})
+    expect(offline).not.toHaveBeenCalled()
+  },
+  process.platform === 'win32' ? 20_000 : 5_000
+)
 
 it('reserves a replacement while the existing registry entry is readable', async () => {
   const hardware = {
