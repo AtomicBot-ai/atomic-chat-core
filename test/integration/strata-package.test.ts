@@ -29,6 +29,7 @@ it.skipIf(!archive || process.platform !== 'darwin')(
       const variant = release.variants.find(({ id }) => id === 'macos-arm64-metal')!
       if (!manifest) {
         release.release_id = bundle.release_id
+        if (variant.bundle.source === 'upstream') throw new Error('Expected hosted Strata fixture')
         variant.bundle.bundle_manifest_sha256 = createHash('sha256').update(inventory).digest('hex')
         variant.bundle.unpacked_bytes = bundle.files.reduce(
           (n, file) => n + (file.size ?? 0),
@@ -72,6 +73,7 @@ it.skipIf(!legacy || process.platform !== 'darwin')(
         files: Array<{ size?: number }>
       }
       release.release_id = bundle.release_id
+      if (variant.bundle.source === 'upstream') throw new Error('Expected hosted Strata fixture')
       variant.bundle.bundle_manifest_sha256 = createHash('sha256').update(inventory).digest('hex')
       variant.bundle.unpacked_bytes = bundle.files.reduce((n, f) => n + (f.size ?? 0), inventory.length)
       await expect(

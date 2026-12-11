@@ -2877,6 +2877,7 @@ it('uses the registered hardware probe and saved GPU selection for a Strata chec
   const variant = release.variants[0]!
   const dir = join(data.layout.provider('strata').backendsDir, release.release_id, variant.id)
   const inventory = '{}'
+  if (variant.bundle.source === 'upstream') throw new Error('Expected hosted Strata fixture')
   variant.bundle.bundle_manifest_sha256 = createHash('sha256').update(inventory).digest('hex')
   await mkdir(join(dir, 'control/python/bin'), { recursive: true })
   await writeFile(join(dir, variant.bundle.python), '')

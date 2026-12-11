@@ -41,6 +41,8 @@ export interface StagedInstall {
   archives: BuildArchive[]
   signal?: AbortSignal
   regularFilesOnly?: boolean | 'sibling-symlinks'
+  /** Materialize a build from its verified downloads in the isolated staging tree. */
+  unpack?: (staging: string, downloads: string[]) => Promise<void>
   /** Hold the runtime load lock across the rename and activation. */
   commit?: (swap: () => Promise<boolean>) => Promise<boolean>
   activate?: (replaced: boolean) => Promise<void>
@@ -97,27 +99,33 @@ export async function installStaged(plan: StagedInstall): Promise<{ replaced: bo
     await plan.downloader.download(plan.taskId, items).catch((error: unknown) => {
       throw downloadError(error)
     })
-    for (const [i, item] of items.entries()) {
-      const asset = plan.archives[i]!
-      if (asset.singleExecutable) {
-        const exe = join(staging, asset.name)
-        await rename(item.save_path, exe)
-        await chmod(exe, 0o755)
-        continue
+    if (plan.unpack)
+      await plan.unpack(
+        staging,
+        items.map((item) => item.save_path)
+      )
+    else
+      for (const [i, item] of items.entries()) {
+        const asset = plan.archives[i]!
+        if (asset.singleExecutable) {
+          const exe = join(staging, asset.name)
+          await rename(item.save_path, exe)
+          await chmod(exe, 0o755)
+          continue
+        }
+        const extraction =
+          asset.archiveRoot && asset.unpackedBytes !== undefined
+            ? { root: asset.archiveRoot, unpackedBytes: asset.unpackedBytes }
+            : plan.regularFilesOnly
+        await extractArchive(item.save_path, staging, extraction).catch((error: unknown) => {
+          throw new AtomicCoreError(
+            'ENGINE_INSTALL_FAILED',
+            'Could not unpack the engine archive.',
+            String(error),
+            { cause: error }
+          )
+        })
       }
-      const extraction =
-        asset.archiveRoot && asset.unpackedBytes !== undefined
-          ? { root: asset.archiveRoot, unpackedBytes: asset.unpackedBytes }
-          : plan.regularFilesOnly
-      await extractArchive(item.save_path, staging, extraction).catch((error: unknown) => {
-        throw new AtomicCoreError(
-          'ENGINE_INSTALL_FAILED',
-          'Could not unpack the engine archive.',
-          String(error),
-          { cause: error }
-        )
-      })
-    }
     await rm(downloads, { recursive: true, force: true })
     plan.signal?.throwIfAborted()
     await plan.verify(staging)

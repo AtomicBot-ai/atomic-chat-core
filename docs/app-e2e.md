@@ -290,3 +290,17 @@ Splash process group exits before a second local GPU session begins. Restart off
 the original variant. From the original owner card, preview a removal, verify its dependencies,
 and abort one maintenance decision before confirming a later one. Detaching a Splash binding
 preserves the original files. The app-side acceptance run belongs to OpenSpec task 3.14.
+
+## Strata direct installation qualification
+
+On an Apple Silicon Mac with macOS 27.2 or newer, run the app with Core and app-core from the
+same candidate build. Set `ATOMIC_STRATA_MANIFEST_URL` to a staging v2 manifest containing the
+direct build and unchanged hosted records. Set `ATOMIC_MODEL_CATALOG_URL` to the staging catalog.
+
+Open an existing DeepSeek chat using the hosted build. Install the direct Strata update in the
+engine settings and verify the download finishes before the new build becomes active. Reopen
+DeepSeek, generate a reply and restart the app. In a separate fresh profile install Qwen4 from
+the Hub, wait for preparation and generate a reply. The previous build remains available on disk.
+
+To test only the package transition with the compiled app-core and no model weights, use
+`ATOMIC_LIVE_STRATA_UPSTREAM=1 npx vitest run --project e2e test/e2e/strata-upstream-install.test.ts`.

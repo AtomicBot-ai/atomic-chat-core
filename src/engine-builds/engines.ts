@@ -185,6 +185,12 @@ export interface EngineDescriptor<M> {
   hostChoice(ctx: EngineContext, manifest: M | null): Promise<HostChoice>
   /** The build's archive first, companions after; all unpack into one directory. */
   archives(manifest: M, backendId: string, release?: BuildRelease): ArchiveRef[]
+  unpack?(
+    backendId: string,
+    release: BuildRelease,
+    ctx: EngineContext,
+    signal?: AbortSignal
+  ): ((staging: string, downloads: string[]) => Promise<void>) | undefined
   /** Fix the unpacked tree up before the probe; runs even when a test replaces the probe. */
   prepare?(staging: string, ctx: EngineContext): Promise<void>
   /**

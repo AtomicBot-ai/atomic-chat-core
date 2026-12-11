@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import fixture from '../../test/fixtures/strata/manifest.json' with { type: 'json' }
+import upstreamFixture from '../../test/fixtures/strata/upstream-manifest.json' with { type: 'json' }
 import { parseStrataManifest, strataBuildKey, checkStrataImmutability } from './strata-manifest.js'
 
 describe('Strata manifest', () => {
@@ -10,7 +11,7 @@ describe('Strata manifest', () => {
     expect(strataBuildKey('../strata-0.1.59-r2')).toBeNull()
   })
   it.each([
-    ['future adapter', 'adapter_contract_version', 3],
+    ['future adapter', 'adapter_contract_version', 4],
     ['future core', 'minimum_core_version', '999.0.0'],
     ['unknown ABI', 'preparation_abi', 'strata-v99'],
   ])('skips %s before interpreting its payload', (_, key, value) => {
@@ -90,7 +91,9 @@ describe('Strata manifest', () => {
   it('requires a new release id for changed payload or compatibility metadata', () => {
     const old = parseStrataManifest(fixture, '0.23.6')
     const next = structuredClone(old)
-    next.releases[0]!.variants[0]!.bundle.sha256 = 'c'.repeat(64)
+    const bundle = next.releases[0]!.variants[0]!.bundle
+    if (bundle.source === 'upstream') throw new Error('Expected hosted Strata fixture')
+    bundle.sha256 = 'c'.repeat(64)
     expect(() => checkStrataImmutability(old, next)).toThrow(/Immutable/)
     next.releases[0]!.release_id = 'strata-0.1.59-r3'
     expect(() => checkStrataImmutability(old, next)).not.toThrow()
@@ -123,5 +126,19 @@ describe('Strata manifest', () => {
     variant.families.push('deepseek41')
     variant.components.pop()
     expect(() => parseStrataManifest(both, '0.25.1')).toThrow(/missing\/duplicate role/)
+  })
+  it('accepts direct Strata assets alongside unchanged legacy builds', () => {
+    const both = { schema_version: 1, releases: [...fixture.releases, ...upstreamFixture.releases] }
+    expect(parseStrataManifest(both, '0.25.3').releases).toEqual([
+      upstreamFixture.releases[0],
+      fixture.releases[0],
+    ])
+    expect(parseStrataManifest(both, '0.25.2').releases).toEqual(fixture.releases)
+  })
+  it('rejects an upstream component outside the official Strata release paths', () => {
+    const manifest = structuredClone(upstreamFixture)
+    const component = manifest.releases[0]!.components[0]!
+    component.url = component.url.replace('/Niko1221/Strata/', '/other/Strata/')
+    expect(() => parseStrataManifest(manifest, '0.25.3')).toThrow('official upstream assets')
   })
 })

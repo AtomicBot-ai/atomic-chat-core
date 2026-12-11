@@ -53,8 +53,15 @@ export async function verifyStrataBundle(
   const info = await regular(dir, 'bundle.json')
   if (info.size > 16 * 1024 * 1024) invalid('oversized inventory')
   const content = await readFile(join(dir, 'bundle.json'))
-  if (createHash('sha256').update(content).digest('hex') !== variant.bundle.bundle_manifest_sha256)
-    invalid('inventory hash')
+  if (variant.bundle.source !== 'upstream') {
+    if (createHash('sha256').update(content).digest('hex') !== variant.bundle.bundle_manifest_sha256)
+      invalid('inventory hash')
+  } else if (installed) {
+    await regular(dir, 'install.json')
+    const row = JSON.parse(await readFile(join(dir, 'install.json'), 'utf8'))
+    if (createHash('sha256').update(content).digest('hex') !== row.inventory_sha256)
+      invalid('locally assembled inventory hash')
+  }
   const bundle = JSON.parse(content.toString('utf8'))
   if (
     bundle.schema_version !== 1 ||
@@ -165,10 +172,12 @@ export async function writeStrataBuild(
   variant: StrataVariant,
   installedAtMs: number
 ): Promise<void> {
+  const inventory =
+    variant.bundle.source === 'upstream' ? { inventory_sha256: await hashFile(join(dir, 'bundle.json')) } : {}
   await writeFile(join(dir, '.atomic-owned'), 'atomic-chat\n', { flag: 'wx', mode: 0o600 })
   await writeFile(
     join(dir, 'install.json'),
-    JSON.stringify({ release, variant_id: variant.id, installed_at_ms: installedAtMs }),
+    JSON.stringify({ release, variant_id: variant.id, installed_at_ms: installedAtMs, ...inventory }),
     { flag: 'wx', mode: 0o600 }
   )
 }
@@ -204,7 +213,13 @@ export async function readStrataBuilds(root: string, coreVersion: string): Promi
           if (!safe(target) || target.includes('/')) continue
           await regular(dir, dirname(selected.bundle.python) + '/' + target)
         } else await regular(dir, selected.bundle.python)
-        if ((await hashFile(join(dir, 'bundle.json'))) !== selected.bundle.bundle_manifest_sha256) continue
+        const bundle = selected.bundle
+        const upstream = bundle.source === 'upstream'
+        const inventoryHash = upstream ? row.inventory_sha256 : bundle.bundle_manifest_sha256
+        if ((await hashFile(join(dir, 'bundle.json'))) !== inventoryHash) continue
+        const immutableSha256 = upstream
+          ? release.components.find((c) => c.id === selected.components[0])!.sha256
+          : bundle.sha256
         result.push({
           tag: tag.name,
           backend_id: selected.id,
@@ -212,7 +227,7 @@ export async function readStrataBuilds(root: string, coreVersion: string): Promi
           dir,
           installed_at_ms: row.installed_at_ms,
           published_at: null,
-          immutable_sha256: selected.bundle.sha256,
+          immutable_sha256: immutableSha256,
           min_core_version: release.minimum_core_version,
           strata: { release, variant: selected },
         })

@@ -421,6 +421,7 @@ export class EngineBuildsService {
     const probe: (staging: string) => Promise<EngineProbeFacts | void> =
       this.deps.probe?.[engine] ??
       ((staging) => descriptor.probe(staging, context, backendId, release, controller?.signal))
+    const unpack = descriptor.unpack?.(backendId, release, context, controller?.signal)
     let facts: EngineProbeFacts | null = null
     const host = this.deps.hosts[engine]
     const { replaced } = await installStaged({
@@ -452,6 +453,7 @@ export class EngineBuildsService {
       platform: this.deps.platform,
       target: dir,
       archives: archives as BuildArchive[],
+      ...(unpack ? { unpack } : {}),
       taskId: request.task_id,
       ...(request.proxy ? { proxy: request.proxy } : {}),
       downloader: this.deps.downloader,

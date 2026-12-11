@@ -45,8 +45,16 @@ export interface StrataVariant {
   families: StrataFamily[]
   qualification: { status: 'upstream-supported' | 'atomic-qualified'; urls: string[] }
   family_gpu_architectures?: { deepseek41: string[] }
-  bundle: StrataBlob & {
-    bundle_manifest_sha256: string
+  bundle: (
+    | {
+        source: 'upstream'
+        unpacked_bytes: number
+      }
+    | (StrataBlob & {
+        source?: never
+        bundle_manifest_sha256: string
+      })
+  ) & {
     python: string
     component_roots: {
       'control': 'control'
@@ -61,7 +69,7 @@ export interface StrataRelease {
   release_id: string
   engine_version: string
   minimum_core_version: string
-  adapter_contract_version: 1 | 2
+  adapter_contract_version: 1 | 2 | 3
   preparation_abi: 'strata-v1'
   control_versions: string[]
   components: StrataComponent[]
@@ -188,7 +196,7 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
     )
     if (
       compare(r.minimum_core_version, coreVersion) > 0 ||
-      ![1, 2].includes(r.adapter_contract_version as number) ||
+      ![1, 2, 3].includes(r.adapter_contract_version as number) ||
       r.preparation_abi !== 'strata-v1'
     )
       continue
@@ -208,7 +216,8 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
       Array.isArray(r.components) && r.components.length && Array.isArray(r.variants) && r.variants.length,
       'components/variants'
     )
-    const qwen4Contract = r.adapter_contract_version === 2
+    const qwen4Contract = r.adapter_contract_version !== 1
+    const upstream = r.adapter_contract_version === 3
     const components = new Map<string, StrataComponent>()
     for (const c of r.components) {
       object(
@@ -392,12 +401,30 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
         'evidence'
       )
       const b = v.bundle
-      object(b, [...blobKeys, 'bundle_manifest_sha256', 'python', 'component_roots'])
-      blob(b)
+      const layout = ['python', 'component_roots']
+      if (upstream) {
+        object(b, ['source', 'unpacked_bytes', ...layout])
+        check(
+          b.source === 'upstream' && v.platform === 'macos-arm64' && positive(b.unpacked_bytes),
+          'upstream bundle'
+        )
+        const upstreamAssets = (v.components as string[]).map((id) => components.get(id)!)
+        check(
+          upstreamAssets.every((c) =>
+            /^https:\/\/github\.com\/Niko1221\/Strata\/releases\/download\/v\d+\.\d+\.\d+\/strata-[a-z0-9._-]+\.tar\.gz$/.test(
+              c.url
+            )
+          ) && new Set(upstreamAssets.map((c) => c.url.split('/').at(-1))).size === upstreamAssets.length,
+          'official upstream assets'
+        )
+      } else {
+        object(b, [...blobKeys, 'bundle_manifest_sha256', ...layout])
+        blob(b)
+        check(digest(b.bundle_manifest_sha256), 'inventory digest')
+      }
       check(
-        digest(b.bundle_manifest_sha256) &&
-          b.python ===
-            (v.platform === 'windows-x64' ? 'control/python/python.exe' : 'control/python/bin/python3'),
+        b.python ===
+          (v.platform === 'windows-x64' ? 'control/python/python.exe' : 'control/python/bin/python3'),
         'bundled Python'
       )
       object(b.component_roots, roles)

@@ -7,6 +7,7 @@ import { CORE_VERSION } from '../version.js'
 import type { BuildRelease, EngineDescriptor } from './engines.js'
 import type { StrataManifest, StrataRelease } from './strata-manifest.js'
 import { readStrataBuilds, verifyStrataBundle, writeStrataBuild } from './strata-install.js'
+import { assembleStrataUpstream, strataUpstreamArchives } from './strata-upstream.js'
 import { compareBuilds } from './order.js'
 const run = promisify(execFile)
 
@@ -41,11 +42,13 @@ export const strataDescriptor: EngineDescriptor<StrataManifest> = {
     return unavailable(reason ?? 'No Strata bundle supports this operating system and CPU architecture.')
   },
   archives(manifest, backendId, release) {
-    const b = (release?.strataRelease ?? manifest.releases[0])?.variants.find(
-      (v) => v.id === backendId
-    )?.bundle
-    return b
-      ? [
+    const strataRelease = release?.strataRelease ?? manifest.releases[0]
+    const variant = strataRelease?.variants.find((v) => v.id === backendId)
+    if (!strataRelease || !variant) return []
+    const b = variant.bundle
+    return b.source === 'upstream'
+      ? strataUpstreamArchives(strataRelease, variant)
+      : [
           {
             url: b.url,
             name: basename(new URL(b.url).pathname),
@@ -54,7 +57,13 @@ export const strataDescriptor: EngineDescriptor<StrataManifest> = {
             sha256: b.sha256,
           },
         ]
-      : []
+  },
+  unpack(backendId, info, ctx, signal) {
+    const release = info.strataRelease
+    const variant = release?.variants.find((v) => v.id === backendId)
+    if (release && variant?.bundle.source === 'upstream')
+      return (staging, downloads) =>
+        assembleStrataUpstream(staging, downloads, release, variant, ctx.platform, signal)
   },
   async probe(dir, ctx, backendId, info, signal) {
     const release = info?.strataRelease,

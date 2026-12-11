@@ -2304,6 +2304,7 @@ describe('Strata atomic bundles', () => {
     await mkdir(join(dir, 'control/python/bin'), { recursive: true })
     await writeFile(join(dir, variant.bundle.python), 'old Python')
     await writeFile(join(dir, 'bundle.json'), '{}')
+    if (variant.bundle.source === 'upstream') throw new Error('Expected hosted Strata fixture')
     variant.bundle.bundle_manifest_sha256 = sha(Buffer.from('{}'))
     await writeStrataBuild(dir, release, variant, 1)
     h.manifests.strata = {
@@ -2332,6 +2333,7 @@ describe('Strata atomic bundles', () => {
     const out = join(data.root, 'compatible-strata.tar.gz')
     await tarCreate({ cwd: old.dir, file: out, gzip: true }, ['control', 'bundle.json'])
     const body = await readFile(out)
+    if (variant.bundle.source === 'upstream') throw new Error('Expected hosted Strata fixture')
     variant.bundle.url = MIRROR + '/strata/compatible-strata.tar.gz'
     variant.bundle.size = body.length
     variant.bundle.sha256 = sha(body)
@@ -2339,7 +2341,9 @@ describe('Strata atomic bundles', () => {
     const incompatible = structuredClone(release)
     incompatible.release_id = 'strata-0.1.59-r4'
     incompatible.variants[0]!.host.minimum_os_version = '99.0'
-    incompatible.variants[0]!.bundle.url = MIRROR + '/strata/incompatible-strata.tar.gz'
+    const incompatibleBundle = incompatible.variants[0]!.bundle
+    if (incompatibleBundle.source === 'upstream') throw new Error('Expected hosted Strata fixture')
+    incompatibleBundle.url = MIRROR + '/strata/incompatible-strata.tar.gz'
     h.manifests.strata = {
       manifest: parseStrataManifest(
         {
@@ -2414,6 +2418,7 @@ describe('Strata atomic bundles', () => {
     const out = join(data.root, 'new-strata.tar.gz')
     await tarCreate({ cwd: old.dir, file: out, gzip: true }, ['control', 'bundle.json'])
     const body = await readFile(out)
+    if (variant.bundle.source === 'upstream') throw new Error('Expected hosted Strata fixture')
     variant.bundle.url = MIRROR + '/strata/new-strata.tar.gz'
     variant.bundle.size = body.length
     variant.bundle.sha256 = sha(body)

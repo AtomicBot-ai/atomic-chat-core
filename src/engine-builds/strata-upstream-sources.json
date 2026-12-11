@@ -1,0 +1,97 @@
+{
+  "wheels": [
+    {
+      "name": "jsonschema-4.23.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/69/4a/4f9dbeb84e8850557c02365a0eee0649abe5eb1d84af92a25731c6c0f922/jsonschema-4.23.0-py3-none-any.whl",
+      "sha256": "fbadb6f8b144a8f8cf9f0b89ba94501d143e50411a1278633f56a7acf7fd5566",
+      "size": 88462,
+      "unpackedBytes": 471082
+    },
+    {
+      "name": "attrs-24.2.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/6a/21/5b6702a7f963e95456c0de2d495f67bf5fd62840ac655dc451586d23d39a/attrs-24.2.0-py3-none-any.whl",
+      "sha256": "81921eb96de3191c8258c199618104dd27ac608d9366f5e35d011eae1867ede2",
+      "size": 63001,
+      "unpackedBytes": 215730
+    },
+    {
+      "name": "referencing-0.35.1-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/b7/59/2056f61236782a2c86b33906c025d4f4a0b17be0161b63b70fd9e8775d36/referencing-0.35.1-py3-none-any.whl",
+      "sha256": "eda6d3234d62814d1c64e305c1331c9a3a6132da475ab6382eaa997b21ee75de",
+      "size": 26684,
+      "unpackedBytes": 115310
+    },
+    {
+      "name": "jsonschema_specifications-2024.10.1-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/d1/0f/8910b19ac0670a0f80ce1008e5e751c4a57e14d2c4c13a482aa6079fa9d6/jsonschema_specifications-2024.10.1-py3-none-any.whl",
+      "sha256": "a09a0680616357d9a0ecf05c12ad234479f549239d0f5b55f3deea67475da9bf",
+      "size": 18459,
+      "unpackedBytes": 47343
+    },
+    {
+      "name": "rpds_py-0.20.1-cp312-cp312-macosx_11_0_arm64.whl",
+      "url": "https://files.pythonhosted.org/packages/d2/e4/61144f3790e12fd89e6153d77f7915ad26779735fef8ee9c099cba6dfb4a/rpds_py-0.20.1-cp312-cp312-macosx_11_0_arm64.whl",
+      "sha256": "142c0a5124d9bd0e2976089484af5c74f47bd3298f2ed651ef54ea728d2ea42c",
+      "size": 321032,
+      "unpackedBytes": 903164
+    }
+  ],
+  "gguf": {
+    "name": "llama-source.zip",
+    "url": "https://codeload.github.com/ggml-org/llama.cpp/zip/3cf03257f219afbe7334045ff7c6a06ac68c627d",
+    "sha256": "cbe23c594282ead2937abb3f008e51fcec4609d9256652fff42c7cc1c21ea47b",
+    "size": 39564399,
+    "unpackedBytes": 172252331,
+    "root": "llama.cpp-3cf03257f219afbe7334045ff7c6a06ac68c627d"
+  },
+  "notices": [
+    {
+      "name": "licenses-strata-LICENSE",
+      "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/LICENSE",
+      "sha256": "949b9b0aada7476006469e58ee4ffb0e0f68c2d9137e90a356757b61a09d37f0",
+      "size": 1093,
+      "unpackedBytes": 1093,
+      "path": "licenses/strata/LICENSE"
+    },
+    {
+      "name": "licenses-strata-third_party-antirez-ds4-LICENSE",
+      "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/third_party/antirez-ds4/LICENSE",
+      "sha256": "4a8a1358f5b048627d71e4988de0bafd386f4988991929629e6cb9e29b7b9b2f",
+      "size": 1143,
+      "unpackedBytes": 1143,
+      "path": "licenses/strata/third_party/antirez-ds4/LICENSE"
+    },
+    {
+      "name": "licenses-strata-third_party-ggml-LICENSE",
+      "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/third_party/ggml/LICENSE",
+      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+      "size": 1078,
+      "unpackedBytes": 1078,
+      "path": "licenses/strata/third_party/ggml/LICENSE"
+    },
+    {
+      "name": "licenses-strata-third_party-project-maya-LICENSE",
+      "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/third_party/project-maya/LICENSE",
+      "sha256": "574cffb7c57769a9271043ac0c2b07c5e7e7621cfb81081b901d8981e791d121",
+      "size": 1160,
+      "unpackedBytes": 1160,
+      "path": "licenses/strata/third_party/project-maya/LICENSE"
+    },
+    {
+      "name": "licenses-strata-third_party-project-maya-NOTICE.md",
+      "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/third_party/project-maya/NOTICE.md",
+      "sha256": "17f937b6509d72a7deb92cd78a4de0e325ee8c83e4b358fe439bd43a6cc9a844",
+      "size": 6544,
+      "unpackedBytes": 6544,
+      "path": "licenses/strata/third_party/project-maya/NOTICE.md"
+    },
+    {
+      "name": "licenses-strata-third_party-sfnx-LICENSE",
+      "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/third_party/sfnx/LICENSE",
+      "sha256": "59ef21a388858b230584b95718798ad66c2eae90a85603a58383480ec2e1a849",
+      "size": 1066,
+      "unpackedBytes": 1066,
+      "path": "licenses/strata/third_party/sfnx/LICENSE"
+    }
+  ]
+}

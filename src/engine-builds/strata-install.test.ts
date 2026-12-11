@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import fixture from '../../test/fixtures/strata/manifest.json' with { type: 'json' }
+import upstreamFixture from '../../test/fixtures/strata/upstream-manifest.json' with { type: 'json' }
 import { parseStrataManifest } from './strata-manifest.js'
 import { verifyStrataBundle, writeStrataBuild, readStrataBuilds } from './strata-install.js'
 import { installStaged } from './install.js'
@@ -13,10 +14,10 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')
-async function tree(extraFiles: Record<string, string> = {}) {
+async function tree(extraFiles: Record<string, string> = {}, upstream = false) {
   const root = await mkdtemp(join(tmpdir(), 'atomic-strata-install-'))
   dirs.push(root)
-  const release = parseStrataManifest(fixture, '0.23.6').releases[0]!
+  const release = parseStrataManifest(upstream ? upstreamFixture : fixture, '0.25.3').releases[0]!
   const variant = release.variants[0]!
   const dir = join(root, release.release_id, variant.id)
   await mkdir(join(dir, 'control/python/bin'), { recursive: true })
@@ -26,7 +27,7 @@ async function tree(extraFiles: Record<string, string> = {}) {
     release_id: release.release_id,
     variant: variant.id,
     platform: variant.platform,
-    adapter_contract_version: 1,
+    adapter_contract_version: release.adapter_contract_version,
     preparation_abi: 'strata-v1',
     python: variant.bundle.python,
     files: [{ path: variant.bundle.python, size: 11, sha256: hash('fake Python'), executable: true }],
@@ -47,7 +48,7 @@ async function tree(extraFiles: Record<string, string> = {}) {
     bundle.files.push({ path, size: Buffer.byteLength(content), sha256: hash(content), executable: false })
   }
   const body = JSON.stringify(bundle)
-  variant.bundle.bundle_manifest_sha256 = hash(body)
+  if (variant.bundle.source !== 'upstream') variant.bundle.bundle_manifest_sha256 = hash(body)
   await writeFile(join(dir, 'bundle.json'), body)
   return { root, dir, release, variant }
 }
@@ -65,6 +66,22 @@ it('verifies pinned bundle inventory before recording an offline-readable owned 
   })
   expect(await readStrataBuilds(t.root, '0.1.0')).toEqual([])
   expect(await readFile(join(t.dir, '.atomic-owned'), 'utf8')).toContain('atomic-chat')
+})
+
+it('binds a locally assembled Strata inventory and rejects a changed inventory on reopen', async () => {
+  const t = await tree({ 'control/data/atomic-qwen4-expert-profile.bin': 'profile' }, true)
+  await verifyStrataBundle(t.dir, t.release, t.variant)
+  await writeStrataBuild(t.dir, t.release, t.variant, 42)
+  await expect(verifyStrataBundle(t.dir, t.release, t.variant, true)).resolves.toBeUndefined()
+  expect(await readStrataBuilds(t.root, '0.25.3')).toMatchObject([
+    { tag: t.release.release_id, immutable_sha256: t.release.components[0]!.sha256 },
+  ])
+  const inventory = join(t.dir, 'bundle.json')
+  await writeFile(inventory, (await readFile(inventory, 'utf8')) + '\n')
+  await expect(verifyStrataBundle(t.dir, t.release, t.variant, true)).rejects.toThrow(
+    'locally assembled inventory hash'
+  )
+  expect(await readStrataBuilds(t.root, '0.25.3')).toEqual([])
 })
 it.each(['payload', 'inventory', 'extra-file'])('refuses changed %s', async (mode) => {
   const t = await tree()
@@ -162,6 +179,7 @@ it('accepts only inventory-bound sibling symlinks to verified regular payloads',
   await symlink('python3', join(t.dir, 'control/python/bin/python'))
   inventory.files.push({ path: 'control/python/bin/python', link: 'python3' })
   const body = JSON.stringify(inventory)
+  if (t.variant.bundle.source === 'upstream') throw new Error('Expected hosted Strata fixture')
   t.variant.bundle.bundle_manifest_sha256 = hash(body)
   await writeFile(inventoryPath, body)
   await verifyStrataBundle(t.dir, t.release, t.variant)

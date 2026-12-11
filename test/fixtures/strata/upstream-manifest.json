@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "releases": [
+    {
+      "release_id": "strata-0.1.77-r2",
+      "engine_version": "0.1.77",
+      "minimum_core_version": "0.25.3",
+      "adapter_contract_version": 3,
+      "preparation_abi": "strata-v1",
+      "control_versions": [
+        "0.1.77",
+        "0.1.59"
+      ],
+      "components": [
+        {
+          "id": "control",
+          "kind": "control",
+          "version": "0.1.77",
+          "platform": "macos-arm64",
+          "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.29/strata-control-0.1.77-macos-arm64.tar.gz",
+          "sha256": "0bc5d71cad5a5a1ec324878bb16538413d9d5725e549c46a070baafdb90f7566",
+          "size": 43839840,
+          "unpacked_bytes": 134405592,
+          "archive": "tar.gz",
+          "source_revision": "c6957016d3345de2c4e1c8121cbf5f11dc6e0250",
+          "executable_paths": [
+            "python/bin/python3"
+          ],
+          "notices": [
+            {
+              "name": "Strata",
+              "license": "MIT",
+              "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/LICENSE",
+              "sha256": "949b9b0aada7476006469e58ee4ffb0e0f68c2d9137e90a356757b61a09d37f0"
+            }
+          ],
+          "python_version": "3.12.15",
+          "python_modules": [
+            "gguf",
+            "jsonschema",
+            "referencing",
+            "rpds",
+            "attrs",
+            "jsonschema_specifications"
+          ],
+          "structured_output": true
+        },
+        {
+          "id": "qwen",
+          "kind": "qwen",
+          "version": "0.1.73",
+          "platform": "macos-arm64",
+          "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.25/strata-engine-0.1.73-macos-arm64-metal.tar.gz",
+          "sha256": "16dd2e3ab8881bdfb321d6eb444fbd8904e66ca1043a7b37bd4b8e106d2c4f14",
+          "size": 2831227,
+          "unpacked_bytes": 7198865,
+          "archive": "tar.gz",
+          "source_revision": "5fc48465d8f74f3ea66c0ba0668bed2ddcba90d2",
+          "executable_paths": [
+            "strata",
+            "strata-vision"
+          ],
+          "notices": [
+            {
+              "name": "Strata",
+              "license": "MIT",
+              "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/LICENSE",
+              "sha256": "949b9b0aada7476006469e58ee4ffb0e0f68c2d9137e90a356757b61a09d37f0"
+            }
+          ],
+          "backend": "metal"
+        },
+        {
+          "id": "deepseek",
+          "kind": "deepseek",
+          "version": "0.1.59",
+          "platform": "macos-arm64",
+          "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.13/strata-dsv41-0.1.59-macos-arm64-metal.tar.gz",
+          "sha256": "2fcbd44259db297782b0bdf54065b65a3882a0f52723b12940fdff40b928013d",
+          "size": 1809511,
+          "unpacked_bytes": 4833527,
+          "archive": "tar.gz",
+          "source_revision": "712fec6b4297c9cfd32ab43daaa2979a9aa01edf",
+          "executable_paths": [
+            "strata-dsv41"
+          ],
+          "notices": [
+            {
+              "name": "Strata",
+              "license": "MIT",
+              "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/LICENSE",
+              "sha256": "949b9b0aada7476006469e58ee4ffb0e0f68c2d9137e90a356757b61a09d37f0"
+            }
+          ],
+          "backend": "metal"
+        },
+        {
+          "id": "qwen4",
+          "kind": "qwen4",
+          "version": "0.1.77",
+          "platform": "macos-arm64",
+          "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.29/strata-q4-lite-0.1.77-macos-arm64-metal.tar.gz",
+          "sha256": "16438884c4b57e53494457bb6ab0bf825bfd81db132d725e9383519efca408ab",
+          "size": 2943456,
+          "unpacked_bytes": 7428159,
+          "archive": "tar.gz",
+          "source_revision": "c6957016d3345de2c4e1c8121cbf5f11dc6e0250",
+          "executable_paths": [
+            "strata",
+            "strata-vision"
+          ],
+          "notices": [
+            {
+              "name": "Strata",
+              "license": "MIT",
+              "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/LICENSE",
+              "sha256": "949b9b0aada7476006469e58ee4ffb0e0f68c2d9137e90a356757b61a09d37f0"
+            }
+          ],
+          "backend": "metal"
+        },
+        {
+          "id": "control-deepseek",
+          "kind": "control-deepseek",
+          "version": "0.1.59",
+          "platform": "macos-arm64",
+          "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.13/strata-control-0.1.59-macos-arm64.tar.gz",
+          "sha256": "62e571b58d60d6507e5d24975f380ae0f2c302210e895ad31fc166b59c18d024",
+          "size": 51226275,
+          "unpacked_bytes": 151069985,
+          "archive": "tar.gz",
+          "source_revision": "d2f096475817d4666c364c820b0ca830f751cfc5",
+          "executable_paths": [
+            "python/bin/python3"
+          ],
+          "notices": [
+            {
+              "name": "Strata",
+              "license": "MIT",
+              "url": "https://raw.githubusercontent.com/Niko1221/Strata/d2f096475817d4666c364c820b0ca830f751cfc5/LICENSE",
+              "sha256": "949b9b0aada7476006469e58ee4ffb0e0f68c2d9137e90a356757b61a09d37f0"
+            }
+          ],
+          "python_version": "3.12.15",
+          "python_modules": [
+            "gguf",
+            "jsonschema",
+            "referencing",
+            "rpds",
+            "attrs",
+            "jsonschema_specifications"
+          ],
+          "structured_output": true
+        }
+      ],
+      "variants": [
+        {
+          "id": "macos-arm64-metal",
+          "platform": "macos-arm64",
+          "backend": "metal",
+          "host": {
+            "os": "macos",
+            "arch": "arm64",
+            "cpu_features": [],
+            "gpu_vendor": "apple",
+            "gpu_architectures": [
+              "apple-gpu"
+            ],
+            "minimum_os_version": "27.2"
+          },
+          "components": [
+            "control",
+            "qwen",
+            "deepseek",
+            "qwen4",
+            "control-deepseek"
+          ],
+          "families": [
+            "qwen38",
+            "deepseek41",
+            "qwen4"
+          ],
+          "qualification": {
+            "status": "upstream-supported",
+            "urls": [
+              "https://github.com/Niko1221/Strata/blob/13eedf552417a6a791a7d13c6597e24300ee3a09/docs/CAPABILITIES.md",
+              "https://github.com/Niko1221/Strata/releases/tag/v0.2.29"
+            ]
+          },
+          "bundle": {
+            "source": "upstream",
+            "unpacked_bytes": 322000000,
+            "python": "control/python/bin/python3",
+            "component_roots": {
+              "control": "control",
+              "qwen": "components/qwen",
+              "deepseek": "components/deepseek",
+              "qwen4": "components/qwen4",
+              "control-deepseek": "control-deepseek"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
