@@ -63,3 +63,35 @@ it('separates thinking and UTF-8 output across token frames and reports exact us
     await endpoint.close()
   }
 })
+
+it('gives a request that names no output the default budget, and a client cap the client asked for', async () => {
+  const seen: number[] = []
+  const endpoint = await exposeAtomicEngine(
+    {
+      generate: async (_ids, max, _sampler, _signal, token) => {
+        seen.push(max)
+        token(257)
+        return { count: 1, reason: 'stop' }
+      },
+    },
+    new QwenTokenizer(words, merges, types, new Set([257])),
+    'test',
+    16_384,
+    { chat: true, reasoning: false, vision: false, tools: false, structured_output: false },
+    []
+  )
+  try {
+    const post = (body: object) =>
+      fetch('http://127.0.0.1:' + endpoint.port + '/v1/chat/completions', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + endpoint.apiKey },
+        body: JSON.stringify(body),
+      })
+    await post({ messages: [{ role: 'user', content: 'hi' }] })
+    await post({ messages: [{ role: 'user', content: 'hi' }], max_tokens: 4096 })
+    expect(seen[0]!).toBeGreaterThan(2048)
+    expect(seen[1]).toBe(4096)
+  } finally {
+    await endpoint.close()
+  }
+})

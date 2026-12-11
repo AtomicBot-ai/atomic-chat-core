@@ -5,6 +5,7 @@ import type { StrataCapabilities } from '../../contracts/index.js'
 import { hostAndKeyGate, requestAborted } from '../../server/public/index.js'
 import { generateGatewayKey } from '../managed-text/index.js'
 import { GeniexReplyParser } from '../geniex/index.js'
+import { DEFAULT_N_PREDICT } from '../llamacpp/generation-limits.js'
 import {
   completionBody,
   FifoLock,
@@ -55,7 +56,7 @@ export async function exposeAtomicEngine(
       await lock.run(async () => {
         if (shutdown.signal.aborted || requestAborted(req, res)) return
         const { chat, ids, thinking } = qwenPrompt(body, caps, tokenizer)
-        const max = Math.min(chat.maxTokens ?? 2048, context - ids.length)
+        const max = Math.min(chat.maxTokens ?? DEFAULT_N_PREDICT, context - ids.length)
         if (max <= 0)
           throw new OpenAiRequestError(
             400,
