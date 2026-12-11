@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import fixture from '../../test/fixtures/strata/manifest.json' with { type: 'json' }
 import upstreamFixture from '../../test/fixtures/strata/upstream-manifest.json' with { type: 'json' }
+import windowsFixture from '../../test/fixtures/strata/windows-upstream-manifest.json' with { type: 'json' }
+import linuxFixture from '../../test/fixtures/strata/linux-upstream-manifest.json' with { type: 'json' }
 import { parseStrataManifest, strataBuildKey, checkStrataImmutability } from './strata-manifest.js'
 
 describe('Strata manifest', () => {
@@ -141,4 +143,15 @@ describe('Strata manifest', () => {
     component.url = component.url.replace('/Niko1221/Strata/', '/other/Strata/')
     expect(() => parseStrataManifest(manifest, '0.25.3')).toThrow('official upstream assets')
   })
+  it.each([windowsFixture, linuxFixture])(
+    'pins CUDA 13 to compatible cores and retains all legacy model families',
+    (direct) => {
+      const both = { schema_version: 1, releases: [...upstreamFixture.releases, ...direct.releases] }
+      expect(parseStrataManifest(both, '0.25.4')).toEqual(upstreamFixture)
+      expect(parseStrataManifest(both, '0.25.5').releases[0]).toEqual(direct.releases[0])
+      const invalid = structuredClone(direct)
+      invalid.releases[0]!.variants[0]!.families = ['qwen38', 'qwen4', 'deepseek41']
+      expect(() => parseStrataManifest(invalid, '0.25.5')).toThrow('retains existing model families')
+    }
+  )
 })

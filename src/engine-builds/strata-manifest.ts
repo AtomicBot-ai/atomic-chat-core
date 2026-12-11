@@ -251,7 +251,9 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
           r.control_versions.includes(c.version) &&
             c.backend === undefined &&
             (c.kind !== 'control-deepseek' ||
-              (c.version === '0.1.59' && c.executable_paths[0] === 'python/bin/python3')) &&
+              (c.version === (c.platform === 'linux-x64' ? '0.1.59.1' : '0.1.59') &&
+                c.executable_paths[0] ===
+                  (c.platform === 'windows-x64' ? 'python/python.exe' : 'python/bin/python3'))) &&
             version(c.python_version) &&
             typeof c.structured_output === 'boolean',
           'Control identity'
@@ -333,11 +335,14 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
         v.families.every((f) => (STRATA_FAMILIES as readonly string[]).includes(f)),
         'family'
       )
+      const x64Cuda = (v.platform === 'windows-x64' || v.platform === 'linux-x64') && v.backend === 'cuda13'
       check(
         v.families.includes('qwen4') === qwen4Contract &&
           (!qwen4Contract ||
-            (v.backend === 'metal' && v.families.includes('qwen38') && v.families.includes('deepseek41'))),
-        'Qwen4 requires Metal and retains existing model families'
+            ((v.backend === 'metal' || (upstream && x64Cuda && v.families.includes('qwen36'))) &&
+              v.families.includes('qwen38') &&
+              v.families.includes('deepseek41'))),
+        'Qwen4 requires a supported platform and retains existing model families'
       )
       check(
         !v.families.includes('qwen36') ||
@@ -405,15 +410,17 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
       if (upstream) {
         object(b, ['source', 'unpacked_bytes', ...layout])
         check(
-          b.source === 'upstream' && v.platform === 'macos-arm64' && positive(b.unpacked_bytes),
+          b.source === 'upstream' && (v.platform === 'macos-arm64' || x64Cuda) && positive(b.unpacked_bytes),
           'upstream bundle'
         )
         const upstreamAssets = (v.components as string[]).map((id) => components.get(id)!)
         check(
-          upstreamAssets.every((c) =>
-            /^https:\/\/github\.com\/Niko1221\/Strata\/releases\/download\/v\d+\.\d+\.\d+\/strata-[a-z0-9._-]+\.tar\.gz$/.test(
-              c.url
-            )
+          upstreamAssets.every(
+            (c) =>
+              /^https:\/\/github\.com\/Niko1221\/Strata\/releases\/download\/v\d+\.\d+\.\d+\/strata-[a-z0-9._-]+\.(?:tar\.gz|zip)$/.test(
+                c.url
+              ) &&
+              c.archive === (v.platform === 'windows-x64' && c.kind.startsWith('control') ? 'zip' : 'tar.gz')
           ) && new Set(upstreamAssets.map((c) => c.url.split('/').at(-1))).size === upstreamAssets.length,
           'official upstream assets'
         )

@@ -83,6 +83,11 @@ it('binds a locally assembled Strata inventory and rejects a changed inventory o
   )
   expect(await readStrataBuilds(t.root, '0.25.3')).toEqual([])
 })
+it('verifies a Windows Python timezone file containing a plus sign', async () => {
+  const t = await tree({ 'control-deepseek/python/tcl/tcl8.6/tzdata/Etc/GMT+1': 'timezone' })
+  await expect(verifyStrataBundle(t.dir, t.release, t.variant)).resolves.toBeUndefined()
+})
+
 it.each(['payload', 'inventory', 'extra-file'])('refuses changed %s', async (mode) => {
   const t = await tree()
   if (mode === 'payload') await writeFile(join(t.dir, t.variant.bundle.python), 'poison data')

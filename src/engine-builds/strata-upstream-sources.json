@@ -27,13 +27,6 @@
       "sha256": "a09a0680616357d9a0ecf05c12ad234479f549239d0f5b55f3deea67475da9bf",
       "size": 18459,
       "unpackedBytes": 47343
-    },
-    {
-      "name": "rpds_py-0.20.1-cp312-cp312-macosx_11_0_arm64.whl",
-      "url": "https://files.pythonhosted.org/packages/d2/e4/61144f3790e12fd89e6153d77f7915ad26779735fef8ee9c099cba6dfb4a/rpds_py-0.20.1-cp312-cp312-macosx_11_0_arm64.whl",
-      "sha256": "142c0a5124d9bd0e2976089484af5c74f47bd3298f2ed651ef54ea728d2ea42c",
-      "size": 321032,
-      "unpackedBytes": 903164
     }
   ],
   "gguf": {
@@ -93,5 +86,28 @@
       "unpackedBytes": 1066,
       "path": "licenses/strata/third_party/sfnx/LICENSE"
     }
-  ]
+  ],
+  "nativeWheels": {
+    "macos-arm64": {
+      "name": "rpds_py-0.20.1-cp312-cp312-macosx_11_0_arm64.whl",
+      "url": "https://files.pythonhosted.org/packages/d2/e4/61144f3790e12fd89e6153d77f7915ad26779735fef8ee9c099cba6dfb4a/rpds_py-0.20.1-cp312-cp312-macosx_11_0_arm64.whl",
+      "sha256": "142c0a5124d9bd0e2976089484af5c74f47bd3298f2ed651ef54ea728d2ea42c",
+      "size": 321032,
+      "unpackedBytes": 903164
+    },
+    "windows-x64": {
+      "name": "rpds_py-0.20.1-cp312-none-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/1f/ba/9cbb57423c4bfbd81c473913bebaed151ad4158ee2590a4e4b3e70238b48/rpds_py-0.20.1-cp312-none-win_amd64.whl",
+      "sha256": "8bbe951244a838a51289ee53a6bae3a07f26d4e179b96fc7ddd3301caf0518eb",
+      "size": 220750,
+      "unpackedBytes": 607812
+    },
+    "linux-x64": {
+      "name": "rpds_py-0.20.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/c8/1b/f23015cb293927c93bdb4b94a48bfe77ad9d57359c75db51f0ff0cf482ff/rpds_py-0.20.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "sha256": "ecd27a66740ffd621d20b9a2f2b5ee4129a56e27bfb9458a3bcc2e45794c96cb",
+      "size": 364937,
+      "unpackedBytes": 969599
+    }
+  }
 }

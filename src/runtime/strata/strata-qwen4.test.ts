@@ -50,7 +50,7 @@ it('projects the optional Qwen4 collection and rejects unsupported host and visi
     },
   })
   expect(projectStrataCollection(catalog).models).toEqual([raw])
-  expect(() => parseStrataDescriptor({ ...raw, compatible_variants: ['windows-x64-cuda13'] })).toThrow(
+  expect(() => parseStrataDescriptor({ ...raw, compatible_variants: ['windows-x64-cuda12'] })).toThrow(
     /Metal/
   )
   expect(() =>
@@ -110,4 +110,40 @@ it('prepares Qwen4 from the first shard and launches with its original PLE shard
   })
   expect(estimate.derivative_bytes).toBeGreaterThan(d.files[0]!.size)
   expect(estimate.required_disk_bytes).toBeGreaterThan(d.requirements.download_bytes + d.files[0]!.size)
+})
+
+it.each([
+  ['win32', 'windows-x64-cuda13', 'strata.exe'],
+  ['linux', 'linux-x64-cuda13', 'strata'],
+] as const)('prepares and starts the Qwen4 recipe on %s CUDA 13', (platform, variant, executable) => {
+  const descriptor = parseStrataDescriptor({ ...raw, compatible_variants: [variant] })
+  const plan = strataPreparationPlan(descriptor, 'cuda', source, prepared)
+  expect(plan.gpuRequired).toBe(false)
+  expect(plan.steps[0]?.args).toContain(trunk)
+  const config = strataLaunchConfig(descriptor, {
+    bundle,
+    prepared,
+    source,
+    state: resolve('qwen4-state'),
+    modelId: 'qwen4',
+    key: 'test-secret',
+    port: 10200,
+    backend: 'cuda13',
+    platform,
+    gpuOrdinal: 0,
+    settings: {},
+    ramBytes: 64 * 2 ** 30,
+  })
+  expect(config).toMatchObject({
+    exe: resolve(bundle, 'components/qwen4', executable),
+    backend: 'cuda',
+    gpu: 0,
+    drafting: 'off',
+    args: expect.arrayContaining([
+      '--native-dense-gguf',
+      trunk,
+      '--ple-gguf',
+      resolve(source, raw.inputs.weights[1]!),
+    ]),
+  })
 })

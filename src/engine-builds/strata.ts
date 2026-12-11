@@ -62,8 +62,7 @@ export const strataDescriptor: EngineDescriptor<StrataManifest> = {
     const release = info.strataRelease
     const variant = release?.variants.find((v) => v.id === backendId)
     if (release && variant?.bundle.source === 'upstream')
-      return (staging, downloads) =>
-        assembleStrataUpstream(staging, downloads, release, variant, ctx.platform, signal)
+      return (staging, downloads) => assembleStrataUpstream(staging, downloads, release, variant, ctx, signal)
   },
   async probe(dir, ctx, backendId, info, signal) {
     const release = info?.strataRelease,

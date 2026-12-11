@@ -293,14 +293,18 @@ preserves the original files. The app-side acceptance run belongs to OpenSpec ta
 
 ## Strata direct installation qualification
 
-On an Apple Silicon Mac with macOS 27.2 or newer, run the app with Core and app-core from the
-same candidate build. Set `ATOMIC_STRATA_MANIFEST_URL` to a staging v2 manifest containing the
+On an Apple Silicon Mac with macOS 27.2 or newer or an x64 Windows or Linux PC with an NVIDIA
+GPU and CUDA 13-compatible driver, run the app with Core and app-core from the same candidate build. Set `ATOMIC_STRATA_MANIFEST_URL` to a staging v2 manifest containing the
 direct build and unchanged hosted records. Set `ATOMIC_MODEL_CATALOG_URL` to the staging catalog.
 
 Open an existing DeepSeek chat using the hosted build. Install the direct Strata update in the
 engine settings and verify the download finishes before the new build becomes active. Reopen
 DeepSeek, generate a reply and restart the app. In a separate fresh profile install Qwen4 from
 the Hub, wait for preparation and generate a reply. The previous build remains available on disk.
+
+For the CUDA run, the staging catalog must include a Qwen4 descriptor for the selected Windows or
+Linux CUDA 13 variant. The install should select the official GitHub archives and use the previous
+platform-specific Control for DeepSeek: 0.1.59 on Windows and 0.1.59.1 on Linux.
 
 To test only the package transition with the compiled app-core and no model weights, use
 `ATOMIC_LIVE_STRATA_UPSTREAM=1 npx vitest run --project e2e test/e2e/strata-upstream-install.test.ts`.

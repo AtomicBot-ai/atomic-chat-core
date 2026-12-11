@@ -222,3 +222,25 @@ it.skipIf(process.platform === 'win32')(
     }
   }
 )
+
+it.skipIf(process.platform === 'win32')('omits only the requested terminal database tree', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'atomic-linux-strata-archive-'))
+  const source = join(dir, 'source')
+  const omitted = 'python/share/terminfo'
+  try {
+    await mkdir(join(source, omitted, 'a'), { recursive: true })
+    await writeFile(join(source, omitted, 'a', 'ansi'), 'terminal data')
+    await mkdir(join(source, omitted + '-keep'))
+    await writeFile(join(source, omitted + '-keep', 'data'), 'keep')
+    await symlink('../a/ansi', join(source, omitted, 'ansi'))
+    const archive = join(dir, 'control.tar.gz')
+    await tarCreate({ cwd: source, file: archive, gzip: true }, ['.'])
+
+    const output = join(dir, 'output')
+    await extractArchive(archive, output, 'sibling-symlinks', omitted)
+    expect(await exists(join(output, omitted))).toBe(false)
+    expect(await readFile(join(output, omitted + '-keep', 'data'), 'utf8')).toBe('keep')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

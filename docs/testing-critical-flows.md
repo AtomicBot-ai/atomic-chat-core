@@ -94,6 +94,13 @@ Strata 0.1.59 r5 candidate in SSD mode. Both runs verified all source hashes and
 every owned process exited after unload. Live DeepSeek and the Windows native lifecycle still
 require qualification.
 
+The direct CUDA 13 installer passed with release Bun 1.4.4 on Windows x64 and Ubuntu 26.04 x64
+under WSL2 on the same RTX 5090 Laptop GPU. These runs used locally cached official GitHub archives
+and exercised extraction, SHA-256 validation, both Control environments, worker version probes,
+and activation. Windows upgraded from r6 to 0.1.77-r3 and Linux upgraded from r5 to 0.1.77-r4.
+The previous install and inventory hashes matched after both upgrades. A clean Linux profile also
+installed r4 with DeepSeek Control 0.1.59.1. Native model generation still needs a separate run.
+
 ## Core diagnostic handoff to the Sentry fixer
 
 **Partial.** `src/contracts/errors.test.ts` verifies that causes/diagnostics never enter ErrorBody;

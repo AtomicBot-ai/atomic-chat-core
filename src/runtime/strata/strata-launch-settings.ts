@@ -85,7 +85,11 @@ export function strataLaunchConfig(descriptor: StrataModelDescriptor, input: Lau
       args.push('--mmap-experts', settings.memory_mode === 'ssd' ? 'on' : 'off')
     args.push('--profile-readonly')
   } else if (family === 'qwen4') {
-    if (!metal) reject('The Qwen4 recipe requires Metal.')
+    const cuda =
+      input.backend === 'cuda13' &&
+      ((input.platform === 'win32' && descriptor.compatible_variants.includes('windows-x64-cuda13')) ||
+        (input.platform === 'linux' && descriptor.compatible_variants.includes('linux-x64-cuda13')))
+    if (!metal && !cuda) reject('The Qwen4 recipe requires Metal or x64 CUDA 13.')
     const trunk = join(input.prepared, 'trunk40.gguf')
     args.unshift(
       '--pack',

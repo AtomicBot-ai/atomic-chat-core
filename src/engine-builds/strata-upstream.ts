@@ -6,6 +6,7 @@ import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { AtomicCoreError } from '../contracts/index.js'
 import { extractArchive } from '../downloads/index.js'
+import type { EngineContext } from './engines.js'
 import type { BuildArchive } from './install.js'
 import type { StrataRelease, StrataVariant } from './strata-manifest.js'
 import { strataOwnerPatch, strataOwnerRuntime } from './strata-upstream-overlay.js'
@@ -29,7 +30,12 @@ export function strataUpstreamArchives(release: StrataRelease, variant: StrataVa
     sha256: c.sha256,
     unpackedBytes: c.unpacked_bytes,
   }))
-  return [...assets, sources.gguf, ...sources.wheels, ...sources.notices]
+  return [...assets, sources.gguf, ...wheelsFor(variant), ...sources.notices]
+}
+
+function wheelsFor(variant: StrataVariant) {
+  if (variant.platform === 'linux-arm64-spark') invalid('unsupported platform')
+  return [...sources.wheels, sources.nativeWheels[variant.platform]]
 }
 
 function invalid(reason: string): never {
@@ -83,10 +89,13 @@ export async function assembleStrataUpstream(
   downloads: string[],
   release: StrataRelease,
   variant: StrataVariant,
-  platform: NodeJS.Platform,
+  ctx: Pick<EngineContext, 'platform' | 'env'>,
   signal?: AbortSignal
 ): Promise<void> {
-  if (platform !== 'darwin' || !downloads.length) invalid('a native macOS build is required')
+  const windows = variant.platform === 'windows-x64'
+  const linux = variant.platform === 'linux-x64'
+  const platform = windows ? 'win32' : linux ? 'linux' : 'darwin'
+  if (ctx.platform !== platform || !downloads.length) invalid('the matching native platform is required')
   signal?.throwIfAborted()
   const downloadDir = dirname(downloads[0]!)
   const input = new Map(downloads.map((file) => [basename(file), file]))
@@ -95,7 +104,7 @@ export async function assembleStrataUpstream(
   const gguf = join(scratch, 'llama', sources.gguf.root)
   await extractArchive(lookup(sources.gguf.name), join(scratch, 'llama'))
   const wheels = join(scratch, 'wheels')
-  for (const wheel of sources.wheels) {
+  for (const wheel of wheelsFor(variant)) {
     signal?.throwIfAborted()
     await extractArchive(lookup(wheel.name), wheels, true)
   }
@@ -110,14 +119,25 @@ export async function assembleStrataUpstream(
   const entitlements = join(scratch, 'entitlements.plist')
   await writeFile(overlay, strataOwnerPatch, { flag: 'wx' })
   await writeFile(join(scratch, 'atomic_owner_runtime.py'), strataOwnerRuntime, { flag: 'wx' })
-  await writeFile(entitlements, entitlement, { flag: 'wx' })
-  const options = { cwd: dir, env: { PATH: '/usr/bin:/bin' }, signal, timeout: 30000, maxBuffer: 128 * 1024 }
+  if (platform === 'darwin') await writeFile(entitlements, entitlement, { flag: 'wx' })
+  const systemRoot = ctx.env?.SystemRoot ?? ctx.env?.SYSTEMROOT ?? 'C:\\Windows'
+  const env = windows
+    ? { SystemRoot: systemRoot, PATH: join(systemRoot, 'System32') }
+    : { PATH: '/usr/bin:/bin' }
+  const options = { cwd: dir, env, signal, timeout: 30000, maxBuffer: 128 * 1024, windowsHide: true }
   for (const id of variant.components) {
     signal?.throwIfAborted()
     const component = release.components.find((c) => c.id === id)!
     const componentRoot = join(dir, variant.bundle.component_roots[component.kind]!)
-    await extractArchive(lookup(basename(new URL(component.url).pathname)), componentRoot, 'sibling-symlinks')
-    if (component.kind !== 'control' && component.kind !== 'control-deepseek') continue
+    const control = component.kind === 'control' || component.kind === 'control-deepseek'
+    // Standalone Linux Python ships a case-sensitive ncurses database. Control is noninteractive.
+    await extractArchive(
+      lookup(basename(new URL(component.url).pathname)),
+      componentRoot,
+      'sibling-symlinks',
+      linux && control ? 'python/share/terminfo' : undefined
+    )
+    if (!control) continue
     // Remove shipped experimental projection weights. Hub downloads model files separately.
     await stageFiles(
       componentRoot,
@@ -131,7 +151,10 @@ export async function assembleStrataUpstream(
       force: false,
       errorOnExist: true,
     })
-    const sitePackages = join(componentRoot, 'python/lib/python3.12/site-packages')
+    const sitePackages = join(
+      componentRoot,
+      windows ? 'python/Lib/site-packages' : 'python/lib/python3.12/site-packages'
+    )
     const installedModules = new Set((await readdir(sitePackages)).map((name) => name.toLowerCase()))
     // Copy each wheel entry by name. Bun refuses a directory copy into an existing site-packages.
     for (const name of await readdir(wheels)) {
@@ -143,28 +166,30 @@ export async function assembleStrataUpstream(
       })
       installedModules.add(name.toLowerCase())
     }
-    const pythonDir = await realpath(join(componentRoot, 'python/bin'))
-    const python = join(pythonDir, 'python3')
+    const pythonDir = await realpath(join(componentRoot, windows ? 'python' : 'python/bin'))
+    const python = join(pythonDir, windows ? 'python.exe' : 'python3')
     const binary = await realpath(python)
     if (dirname(binary) !== pythonDir || !(await lstat(binary)).isFile())
       invalid('invalid bundled Python link')
-    // The pinned rpds extension uses a different signing identity from upstream Python.
-    await run(
-      '/usr/bin/codesign',
-      [
-        '--force',
-        '--sign',
-        '-',
-        '--options',
-        'runtime',
-        '--timestamp=none',
-        '--entitlements',
-        entitlements,
-        binary,
-      ],
-      options
-    )
-    await run('/usr/bin/codesign', ['--verify', '--strict', binary], options)
+    if (platform === 'darwin') {
+      // The pinned rpds extension uses a different signing identity from upstream Python.
+      await run(
+        '/usr/bin/codesign',
+        [
+          '--force',
+          '--sign',
+          '-',
+          '--options',
+          'runtime',
+          '--timestamp=none',
+          '--entitlements',
+          entitlements,
+          binary,
+        ],
+        options
+      )
+      await run('/usr/bin/codesign', ['--verify', '--strict', binary], options)
+    }
     await run(
       python,
       [

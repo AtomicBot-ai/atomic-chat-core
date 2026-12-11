@@ -12,7 +12,7 @@ const invalid = (reason: string): never => {
 }
 const safe = (path: unknown): path is string =>
   typeof path === 'string' &&
-  /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(path) &&
+  /^[A-Za-z0-9_][A-Za-z0-9._+/-]*$/.test(path) &&
   path
     .split('/')
     .every(

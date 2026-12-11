@@ -42,7 +42,7 @@ def audit(event,values):
 sys.addaudithook(audit)
 # On Windows NumPy's native module can hang if another thread has a pending stdin read.
 # Load it under the audit hook before starting the watchdog; the converter reuses the import.
-if sys.platform=='win32' and tool in ('tools/iq_pack.py','tools/dflash2_pack.py'):
+if sys.platform=='win32' and tool in ('tools/iq_pack.py','tools/dflash2_pack.py','tools/qwen4_split_gguf.py'):
     import numpy
 threading.Thread(target=owner_pipe,daemon=True).start()
 script=os.path.join(root,tool)

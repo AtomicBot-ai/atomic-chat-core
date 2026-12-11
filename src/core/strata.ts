@@ -89,14 +89,15 @@ export async function wireStrata(options: Options) {
     family: StrataModelDescriptor['family'],
     variant: NonNullable<Build['strata']>['variant']
   ) => (family === 'deepseek41' ? variant.bundle.component_roots['control-deepseek'] : undefined)
+  const controlPython = (build: Build, root?: 'control-deepseek') => {
+    const path = build.strata!.variant.bundle.python
+    return join(build.dir, root ? path.replace(/^control\//, root + '/') : path)
+  }
   const controlOptions = (intent: StrataLaunchIntent, build: Build) => ({
     platform,
     bundleDir: build.dir,
     ...(intent.controlRoot ? { controlRoot: intent.controlRoot } : {}),
-    python: join(
-      build.dir,
-      intent.controlRoot ? 'control-deepseek/python/bin/python3' : build.strata!.variant.bundle.python
-    ),
+    python: controlPython(build, intent.controlRoot),
     scopeDir: join(root, 'control'),
     profile: intent.profile,
     ownerPid: intent.core.pid,
@@ -235,7 +236,7 @@ export async function wireStrata(options: Options) {
           await verifyStrataBundle(build.dir, release, variant, true)
           const legacy = controlRoot(entry.strata.descriptor.family, variant)
           return {
-            python: join(build.dir, legacy ? 'control-deepseek/python/bin/python3' : variant.bundle.python),
+            python: controlPython(build, legacy),
             controlDir: join(build.dir, legacy ?? 'control'),
             platform,
             env: options.env,

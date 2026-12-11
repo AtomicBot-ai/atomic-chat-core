@@ -345,7 +345,13 @@ export function parseStrataDescriptor(value: unknown): StrataModelDescriptor {
   )
   if (metalText)
     check(same(d.compatible_variants, ['macos-arm64-metal']), 'text-only DeepSeek requires Metal')
-  if (family === 'qwen4') check(same(d.compatible_variants, ['macos-arm64-metal']), 'Qwen4 requires Metal')
+  if (family === 'qwen4')
+    check(
+      d.compatible_variants.every((v) =>
+        ['macos-arm64-metal', 'windows-x64-cuda13', 'linux-x64-cuda13'].includes(v)
+      ),
+      'Qwen4 requires Metal or x64 CUDA 13'
+    )
   for (const v of d.compatible_variants) {
     check(id(v), 'host variant')
     check(!profile || /-cuda(?:12|13)$/.test(v), 'CUDA-only profile')

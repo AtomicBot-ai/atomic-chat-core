@@ -361,3 +361,4 @@ add a new one that says which record it supersedes.
 - [Bundle Strata Qwen4 with its own compute and retain DeepSeek Control](2026-12-11-bundle-strata-qwen4-with-deepseek-control.md)
 - [Read a versioned Strata build manifest](2026-12-11-read-the-versioned-strata-feed.md)
 - **2026-12-11** — [Install Strata from official release assets](2026-12-11-install-strata-from-official-release-assets.md)
+- [Install Strata Windows and Linux CUDA 13 from upstream](2026-12-11-install-strata-x64-cuda-from-upstream.md)

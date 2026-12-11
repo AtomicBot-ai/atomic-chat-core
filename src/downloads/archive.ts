@@ -26,7 +26,8 @@ interface RootedTarArchive {
 export async function extractArchive(
   archivePath: string,
   outputDir: string,
-  regularFilesOnly: boolean | 'sibling-symlinks' | RootedTarArchive = false
+  regularFilesOnly: boolean | 'sibling-symlinks' | RootedTarArchive = false,
+  omitTarDirectory?: string
 ): Promise<void> {
   await mkdir(outputDir, { recursive: true })
   if (archivePath.endsWith('.tar.gz') || archivePath.endsWith('.tgz')) {
@@ -43,6 +44,11 @@ export async function extractArchive(
             filter: (name, entry) => {
               // tar -C package -czf archive . emits ./ and prefixes every member with ./.
               const member = name.replace(/^(?:\.\/)+/, '')
+              if (
+                omitTarDirectory &&
+                (member === omitTarDirectory || member.startsWith(omitTarDirectory + '/'))
+              )
+                return false
               if ((member === '' || member === '.') && 'type' in entry && entry.type === 'Directory')
                 return false
               if (

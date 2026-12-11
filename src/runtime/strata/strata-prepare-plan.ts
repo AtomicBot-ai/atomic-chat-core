@@ -62,8 +62,13 @@ export function strataPreparationPlan(
     throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'The Strata preparation profile requires CUDA.')
   if (profile?.readyPack) return { gpuRequired: false, steps: [], readyPack: true }
   if (d.family === 'qwen4') {
-    if (backend !== 'metal')
-      throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'The Qwen4 recipe requires Metal.')
+    const cuda =
+      backend === 'cuda' &&
+      d.compatible_variants.some(
+        (variant) => variant === 'windows-x64-cuda13' || variant === 'linux-x64-cuda13'
+      )
+    if (backend !== 'metal' && !cuda)
+      throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'The Qwen4 recipe requires Metal or x64 CUDA 13.')
     const trunk = output('trunk40.gguf')
     return {
       gpuRequired: false,
