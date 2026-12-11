@@ -70,6 +70,16 @@ it('uses Windows private roots without inheriting the user component installatio
     STRATA_COMPONENTS_DIR: 'C:\\data\\strata\\components',
   })
 })
+it('uses the recorded DeepSeek Control and its own Python', () => {
+  const selection = { ...options, controlRoot: 'control-deepseek' as const }
+  const spec = strataControlPlan(
+    { ...selection, python: '/bundle/control-deepseek/python/bin/python3' },
+    { kind: 'status' }
+  )
+  expect(spec.cwd).toBe('/bundle/control-deepseek')
+  expect(spec.args[4]).toBe(spec.cwd)
+  expect(() => strataControlPlan(selection, { kind: 'status' })).toThrow(/packaged Python/)
+})
 it('guards stop with both identities and refuses a foreign profile or invalid owner pid', () => {
   expect(
     strataControlPlan(options, { kind: 'stop', ownerId: owner, instanceId: instance }).args.slice(-8)

@@ -60,6 +60,7 @@ export function strataConverterSpec(c: StrataConverterContext, step: StrataPrepa
       'tools/strata_tokenizer.py',
       'tools/dflash2_pack.py',
       'tools/dsv41/pack_gguf.py',
+      'tools/qwen4_split_gguf.py',
     ].includes(step.tool) ||
     [c.python, c.controlDir, c.stagingDir].some((v) => !p.isAbsolute(v) || v.includes('\0'))
   )

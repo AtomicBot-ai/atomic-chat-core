@@ -407,6 +407,12 @@ its descendants are confirmed gone. Process-ledger recovery requires the
 bundled Atomic owner contract version 3. Hardware and live qualification
 remain tracked in OpenSpec.
 
+Strata bundle adapter contract 2 adds `components/qwen4/` and
+`control-deepseek/` inside the same installed build. The optional
+`strata-qwen4-models` catalog collection carries the `strata-qwen4-v1`
+recipe. A DeepSeek process journal entry records the alternate Control root
+so recovery can locate it independently of model files.
+
 ## Desktop DSpark drafters
 
 The authenticated control API serves upstream GGUF drafters independently of chat models.

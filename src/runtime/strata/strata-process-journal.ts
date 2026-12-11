@@ -18,6 +18,7 @@ export interface StrataLaunchIntent {
   modelId: string
   cards: string[]
   build?: string
+  controlRoot?: 'control-deepseek'
   core: { instanceId: string; pid: number; startId: string }
 }
 export interface StrataProcessEntry extends StrataLaunchIntent {
@@ -77,6 +78,7 @@ function validate(raw: unknown, scopeId: string): asserts raw is State {
       e.profile !== `atomic-${e.generation}` ||
       !text(e.modelId) ||
       (e.build !== undefined && !text(e.build)) ||
+      (e.controlRoot !== undefined && e.controlRoot !== 'control-deepseek') ||
       !Array.isArray(e.cards) ||
       !e.cards.every(text) ||
       new Set(e.cards).size !== e.cards.length ||

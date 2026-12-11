@@ -356,3 +356,5 @@ add a new one that says which record it supersedes.
 - [2026-12-02 — Preserve the spawn error cause on LiteRT-LM host probe failures](2026-12-02-preserve-host-spawn-cause-on-litert-lm-probe-errors.md)
 - [Recover regenerated Python caches in installed Strata bundles](2026-12-02-recover-regenerated-strata-python-caches.md)
 - [Wait for MLX model readiness before exposing a session](2026-12-10-mlx-model-readiness.md)
+- [Bundle Strata Qwen4 with its own compute and retain DeepSeek Control](2026-12-11-bundle-strata-qwen4-with-deepseek-control.md)
+- [Read a versioned Strata build manifest](2026-12-11-read-the-versioned-strata-feed.md)

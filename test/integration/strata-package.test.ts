@@ -8,6 +8,7 @@ import fixture from '../fixtures/strata/manifest.json' with { type: 'json' }
 import { strataDescriptor } from '../../src/engine-builds/strata.js'
 import { parseStrataManifest } from '../../src/engine-builds/index.js'
 const archive = process.env.ATOMIC_TEST_STRATA_BUNDLE
+const manifest = process.env.ATOMIC_TEST_STRATA_MANIFEST
 const legacy = process.env.ATOMIC_TEST_STRATA_LEGACY_BUNDLE
 it.skipIf(!archive || process.platform !== 'darwin')(
   'probes the local macOS bundle with packaged Python, no weights and a poisoned inherited Python environment',
@@ -15,16 +16,25 @@ it.skipIf(!archive || process.platform !== 'darwin')(
     const dir = await mkdtemp(join(tmpdir(), 'atomic-strata-package-'))
     try {
       await extractArchive(archive!, dir, 'sibling-symlinks')
-      const release = parseStrataManifest(fixture, '0.23.6').releases[0]!
-      const variant = release.variants[0]!
       const inventory = await readFile(join(dir!, 'bundle.json'))
       const bundle = JSON.parse(inventory.toString()) as {
         release_id: string
         files: Array<{ size?: number }>
       }
-      release.release_id = bundle.release_id
-      variant.bundle.bundle_manifest_sha256 = createHash('sha256').update(inventory).digest('hex')
-      variant.bundle.unpacked_bytes = bundle.files.reduce((n, file) => n + (file.size ?? 0), inventory.length)
+      const release = manifest
+        ? parseStrataManifest(JSON.parse(await readFile(manifest, 'utf8')), '0.25.1').releases.find(
+            ({ release_id }) => release_id === bundle.release_id
+          )!
+        : parseStrataManifest(fixture, '0.23.6').releases[0]!
+      const variant = release.variants.find(({ id }) => id === 'macos-arm64-metal')!
+      if (!manifest) {
+        release.release_id = bundle.release_id
+        variant.bundle.bundle_manifest_sha256 = createHash('sha256').update(inventory).digest('hex')
+        variant.bundle.unpacked_bytes = bundle.files.reduce(
+          (n, file) => n + (file.size ?? 0),
+          inventory.length
+        )
+      }
       // Candidate metadata is used only by this explicit local probe, never as an install source.
       await expect(
         strataDescriptor.probe(
