@@ -85,10 +85,18 @@ export async function wireStrata(options: Options) {
   const runtimePack = (profile: string) => join(root, 'control', profile + '.pack')
   const removeRuntimePack = (profile: string) =>
     rm(runtimePack(profile), { recursive: true, force: true }).catch(() => {})
+  const controlRoot = (
+    family: StrataModelDescriptor['family'],
+    variant: NonNullable<Build['strata']>['variant']
+  ) => (family === 'deepseek41' ? variant.bundle.component_roots['control-deepseek'] : undefined)
   const controlOptions = (intent: StrataLaunchIntent, build: Build) => ({
     platform,
     bundleDir: build.dir,
-    python: join(build.dir, build.strata!.variant.bundle.python),
+    ...(intent.controlRoot ? { controlRoot: intent.controlRoot } : {}),
+    python: join(
+      build.dir,
+      intent.controlRoot ? 'control-deepseek/python/bin/python3' : build.strata!.variant.bundle.python
+    ),
     scopeDir: join(root, 'control'),
     profile: intent.profile,
     ownerPid: intent.core.pid,
@@ -187,7 +195,10 @@ export async function wireStrata(options: Options) {
       structured_output:
         descriptor.capabilities.structured_output &&
         release.components.some(
-          (c) => c.kind === 'control' && variant.components.includes(c.id) && c.structured_output === true
+          (c) =>
+            c.kind === (controlRoot(descriptor.family, variant) ?? 'control') &&
+            variant.components.includes(c.id) &&
+            c.structured_output === true
         ),
     }
   }
@@ -222,9 +233,10 @@ export async function wireStrata(options: Options) {
           if (selected !== expected)
             throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'The Strata preparation backend changed.')
           await verifyStrataBundle(build.dir, release, variant, true)
+          const legacy = controlRoot(entry.strata.descriptor.family, variant)
           return {
-            python: join(build.dir, variant.bundle.python),
-            controlDir: join(build.dir, 'control'),
+            python: join(build.dir, legacy ? 'control-deepseek/python/bin/python3' : variant.bundle.python),
+            controlDir: join(build.dir, legacy ?? 'control'),
             platform,
             env: options.env,
           }
@@ -324,12 +336,14 @@ export async function wireStrata(options: Options) {
       if (verified.strata.source_digest !== entry.strata.source_digest)
         throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'Strata source changed during load.')
       signal.throwIfAborted()
+      const selectedControlRoot = controlRoot(descriptor.family, variant)
       const intent = {
         generation,
         profile: 'atomic-' + generation,
         modelId,
         cards: [device.id],
         build: build.dir,
+        ...(selectedControlRoot ? { controlRoot: selectedControlRoot } : {}),
         core: await coreIdentity(),
       }
       const { control, owned } = await owner(intent, build)
@@ -374,7 +388,12 @@ export async function wireStrata(options: Options) {
         const config = strataLaunchConfig(descriptor, { ...launch, prepared: preparedDir })
         await writeFile(
           configPath,
-          JSON.stringify({ ...config, log: logPath, lib_dirs: await nativeLibraryDirs(config.exe) }) + '\n',
+          JSON.stringify({
+            ...config,
+            cwd: join(build.dir, intent.controlRoot ?? 'control'),
+            log: logPath,
+            lib_dirs: await nativeLibraryDirs(config.exe),
+          }) + '\n',
           { flag: 'wx', mode: 0o600 }
         )
         await control.create(configPath)

@@ -13,3 +13,5 @@ export * from './decision.js'
 export * from './embedding.js'
 
 export * from './strata-settings.js'
+
+export * from './splash-settings.js'

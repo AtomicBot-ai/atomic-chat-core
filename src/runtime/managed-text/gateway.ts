@@ -47,6 +47,7 @@
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { randomBytes } from 'node:crypto'
+import { createConnection, createServer as createSocketServer } from 'node:net'
 import { StringDecoder } from 'node:string_decoder'
 import { AtomicCoreError } from '../../contracts/index.js'
 import { hostAndKeyGate } from '../../server/public/index.js'
@@ -96,6 +97,8 @@ export interface ManagedGatewayOptions {
   apiKey: string
   /** The same trusted-hosts list the public server (`:1337`) is configured with. */
   allowedHosts: string[]
+  /** Track actual client socket closure on hosts that can omit HTTP response close events. */
+  trackTransportDisconnect?: boolean
   /**
    * The adapter's own declared method+path routes (`ManagedTextAdapter.routes`). Matched against
    * the request's method and percent-decoded path — see `decodedRoute` — before anything is
@@ -320,8 +323,10 @@ async function sendBodyToUpstream(
   body: Buffer,
   mapError?: (status: number, body: string) => object | null,
   responseRewrite: ManagedResponseRewrite | null = null,
-  streamFailure?: () => Promise<string | null>
+  streamFailure?: () => Promise<string | null>,
+  clientSignal?: AbortSignal
 ): Promise<void> {
+  if (clientSignal?.aborted) return
   // A client that disconnects before the upstream has even answered must not leave that connect
   // attempt, or a slow-to-respond container, running unattended.
   const controller = new AbortController()
@@ -340,7 +345,7 @@ async function sendBodyToUpstream(
       ],
       ...(body.length > 0 ? { body } : {}),
       connectTimeoutMs: CONNECT_TIMEOUT_MS,
-      signal: controller.signal,
+      signal: clientSignal ? AbortSignal.any([controller.signal, clientSignal]) : controller.signal,
     })
   } catch {
     res.off('close', onEarlyClose)
@@ -567,7 +572,8 @@ async function readAndRewriteBody(
 async function proxyToUpstream(
   req: IncomingMessage,
   res: ServerResponse,
-  options: ManagedGatewayOptions
+  options: ManagedGatewayOptions,
+  clientSignal?: AbortSignal
 ): Promise<void> {
   const path = decodedRoute(routeOf(req.url))
   const method = req.method ?? 'GET'
@@ -636,7 +642,16 @@ async function proxyToUpstream(
   if (method === 'GET' && route === '/v1/models' && options.rewriteModelsResponse)
     responseRewrite = options.rewriteModelsResponse
   const forward = () =>
-    sendBodyToUpstream(req, res, options.upstream, body, mapError, responseRewrite, options.streamFailure)
+    sendBodyToUpstream(
+      req,
+      res,
+      options.upstream,
+      body,
+      mapError,
+      responseRewrite,
+      options.streamFailure,
+      clientSignal
+    )
   if (!options.scheduleChat || method !== 'POST' || route !== '/v1/chat/completions') return forward()
   const controller = new AbortController()
   const disconnect = () => {
@@ -659,6 +674,48 @@ function assertLoopback(host: string): void {
       'Managed session gateway upstream must be loopback.',
       `got host "${host}"`
     )
+  }
+}
+
+/** Some compiled hosts do not report an HTTP response close when the client drops a live stream. */
+async function startSocketRelay(port: number, signals: Map<number, AbortSignal>) {
+  const active = new Set<() => void>()
+  const relay = createSocketServer({ pauseOnConnect: true }, (client) => {
+    const connection = createConnection(port, GATEWAY_HOST)
+    const controller = new AbortController()
+    let sourcePort: number | undefined
+    const close = () => {
+      if (!active.delete(close)) return
+      controller.abort()
+      if (sourcePort !== undefined && signals.get(sourcePort) === controller.signal)
+        signals.delete(sourcePort)
+      client.destroy()
+      connection.destroy()
+    }
+    active.add(close)
+    client.once('error', close).once('close', close)
+    connection.once('error', close).once('close', close)
+    connection.once('connect', () => {
+      if (controller.signal.aborted) return
+      sourcePort = connection.localPort
+      if (sourcePort === undefined) return close()
+      signals.set(sourcePort, controller.signal)
+      connection.pipe(client)
+      client.pipe(connection)
+    })
+  })
+  await new Promise<void>((resolve, reject) => {
+    relay.once('error', reject)
+    relay.listen(0, GATEWAY_HOST, resolve)
+  })
+  const address = relay.address()
+  return {
+    port: typeof address === 'object' && address !== null ? address.port : 0,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const close of active) close()
+        relay.close(() => resolve())
+      }),
   }
 }
 
@@ -687,14 +744,20 @@ export async function startManagedGateway(options: ManagedGatewayOptions): Promi
   assertLoopback(options.upstream.host)
   assertApiKeyPresent(options.apiKey)
   const gateConfig: HostAndKeyConfig = { apiKey: options.apiKey, trustedHosts: options.allowedHosts }
+  const signals = new Map<number, AbortSignal>()
 
   const server: Server = createServer({ requireHostHeader: false }, (req, res) => {
+    const clientSignal = signals.get(req.socket.remotePort ?? -1)
+    if (options.trackTransportDisconnect && !clientSignal) {
+      sendWhole(res, 403, [], 'Client connection is not tracked.')
+      return
+    }
     const refused = hostAndKeyGate(req, gateConfig)
     if (refused) {
       sendWhole(res, refused.status, [], refused.body)
       return
     }
-    proxyToUpstream(req, res, options).catch(() => {
+    proxyToUpstream(req, res, options, clientSignal).catch(() => {
       if (!res.headersSent && !res.destroyed) sendWhole(res, 502, [], 'Bad Gateway')
       else res.destroy()
     })
@@ -707,14 +770,25 @@ export async function startManagedGateway(options: ManagedGatewayOptions): Promi
 
   const address = server.address()
   const port = typeof address === 'object' && address !== null ? address.port : 0
+  const closeServer = () =>
+    new Promise<void>((resolve) => {
+      server.closeAllConnections?.()
+      server.close(() => resolve())
+    })
+  let relay: Awaited<ReturnType<typeof startSocketRelay>> | undefined
+  try {
+    if (options.trackTransportDisconnect) relay = await startSocketRelay(port, signals)
+  } catch (error) {
+    await closeServer()
+    throw error
+  }
 
   return {
     host: GATEWAY_HOST,
-    port,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections?.()
-        server.close(() => resolve())
-      }),
+    port: relay?.port ?? port,
+    close: async () => {
+      await relay?.close()
+      await closeServer()
+    },
   }
 }

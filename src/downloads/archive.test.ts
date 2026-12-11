@@ -13,6 +13,32 @@ const exists = (p: string) =>
   )
 
 describe('extractArchive', () => {
+  it('refuses rooted bundles with an unrelated member, oversized contents or a non-tar format', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'atomic-rooted-tar-'))
+    try {
+      await mkdir(join(dir, 'bundle'))
+      await writeFile(join(dir, 'bundle/model.json'), '{}')
+      await writeFile(join(dir, 'unrelated'), 'x')
+      const archive = join(dir, 'engine.tar.gz')
+      await tarCreate({ cwd: dir, file: archive, gzip: true }, ['bundle', 'unrelated'])
+      await expect(
+        extractArchive(archive, join(dir, 'bad-root'), { root: 'bundle', unpackedBytes: 2 })
+      ).rejects.toThrow('Unsafe engine archive entry: unrelated')
+      expect(await exists(join(dir, 'bad-root/unrelated'))).toBe(false)
+      await expect(
+        extractArchive(archive, join(dir, 'bad-size'), { root: 'bundle', unpackedBytes: 1 })
+      ).rejects.toThrow('Unsafe engine archive entry: bundle/model.json')
+      await expect(
+        extractArchive(join(dir, 'engine.zip'), join(dir, 'bad-format'), {
+          root: 'bundle',
+          unpackedBytes: 2,
+        })
+      ).rejects.toThrow('Expected a rooted tar archive.')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('installs a native package archived from . and keeps its nested resources', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'atomic-native-tar-'))
     try {

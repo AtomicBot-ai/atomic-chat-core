@@ -19,6 +19,7 @@ export const ENGINE_BUILD_IDS = [
   'geniex',
   'fastflowlm',
   'strata',
+  'splash',
   'atomic-engine',
   'audio-cpp',
 ] as const

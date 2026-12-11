@@ -61,6 +61,19 @@ class FakeFs implements SettingsFs {
 
 const NOW = Date.UTC(2026, 8, 15, 12, 0, 0)
 
+it('validates Splash settings before importing or writing them', async () => {
+  const { store } = await openFresh()
+  await expect(store.importProvider('splash', { parallel_requests: 9 })).rejects.toMatchObject({
+    code: 'INVALID_ARGUMENT',
+  })
+  await expect(store.update('splash', { parallel_requests: 9 })).rejects.toMatchObject({
+    code: 'INVALID_ARGUMENT',
+  })
+  await store.importProvider('splash', { parallel_requests: 2 })
+  await store.update('splash', { parallel_requests: 3 })
+  expect(store.get('splash').parallel_requests).toBe(3)
+})
+
 async function openFresh(fs = new FakeFs()) {
   const store = await SettingsStore.open(PATH, { fs, now: () => NOW })
   return { fs, store }
@@ -177,6 +190,7 @@ describe('SettingsStore.open', () => {
       'fastflowlm': canonicalProviderDefaults('fastflowlm'),
       'atomic-engine': canonicalProviderDefaults('atomic-engine'),
       'strata': canonicalProviderDefaults('strata'),
+      'splash': canonicalProviderDefaults('splash'),
     })
     // canonical, not raw: the schema ships timeout "1800" and fit_ctx 4096
     expect(store.get('atomic-engine')).toMatchObject({ context_length: 0, mtp: true })

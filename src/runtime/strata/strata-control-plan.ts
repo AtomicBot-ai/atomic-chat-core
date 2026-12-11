@@ -5,6 +5,7 @@ import type { SpawnSpec } from '../shared/index.js'
 export interface StrataControlOptions {
   platform: NodeJS.Platform
   bundleDir: string
+  controlRoot?: 'control-deepseek'
   python: string
   scopeDir: string
   profile: string
@@ -32,7 +33,8 @@ export function strataControlPlan(o: StrataControlOptions, command: StrataContro
     invalid('Invalid Atomic Strata profile or core owner PID.')
   for (const path of [o.bundleDir, o.python, o.scopeDir])
     if (!p.isAbsolute(path) || path.includes('\0')) invalid('Strata runtime paths must be absolute.')
-  const pythonRelative = p.relative(o.bundleDir, o.python)
+  const control = p.join(o.bundleDir, o.controlRoot ?? 'control')
+  const pythonRelative = p.relative(o.controlRoot ? control : o.bundleDir, o.python)
   if (pythonRelative.startsWith('..') || p.isAbsolute(pythonRelative))
     invalid('Strata must use packaged Python.')
   const scope = (name: string) => p.join(o.scopeDir, name)
@@ -112,9 +114,9 @@ export function strataControlPlan(o: StrataControlOptions, command: StrataContro
   }
   return {
     exe: o.python,
-    args: ['-I', '-B', '-c', bootstrap, p.join(o.bundleDir, 'control'), ...args, '--output', 'json'],
+    args: ['-I', '-B', '-c', bootstrap, control, ...args, '--output', 'json'],
     env,
-    cwd: p.join(o.bundleDir, 'control'),
+    cwd: control,
     platform: o.platform,
   }
 }

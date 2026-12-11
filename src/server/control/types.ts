@@ -1,4 +1,10 @@
 import type { LoraService } from '../../drafters/lora-service.js'
+import type {
+  SplashCheckResult,
+  SplashReplacementPlan,
+  SplashVariantDescriptor,
+} from '../../contracts/index.js'
+import type { SplashMaintenanceService, SplashOperations } from '../../runtime/splash/index.js'
 import type { StrataMaintenanceService, StrataPreparationService } from '../../runtime/strata/index.js'
 import type { FlmMaintenance } from '../../runtime/fastflowlm/index.js'
 import type { DrafterService } from '../../drafters/index.js'
@@ -506,6 +512,19 @@ export interface ControlServerDeps {
     DrafterService,
     'list' | 'search' | 'variants' | 'install' | 'cancel' | 'remove' | 'selection' | 'choices' | 'select'
   >
+  splash?: {
+    beginLegacyWrite: (raw: unknown) => Promise<{ id: string }>
+    beginDraftCleanup: (raw: unknown) => Promise<{ id: string }>
+    finishLegacyWrite: (raw: unknown) => Promise<{ id: string }>
+    planRebind: (raw: unknown) => Promise<{ descriptor: SplashVariantDescriptor; rebind_from: string }>
+    planReplacement: (id: string, raw: unknown) => Promise<SplashVariantDescriptor[] | SplashReplacementPlan>
+    operations: Pick<SplashOperations, 'list' | 'launchBindings' | 'begin' | 'get' | 'cancel'>
+    check: (raw: unknown) => Promise<SplashCheckResult>
+    maintenance: Pick<
+      SplashMaintenanceService,
+      'list' | 'get' | 'begin' | 'confirm' | 'decide' | 'finish' | 'stageInstall' | 'cancelInstall'
+    >
+  }
   strata?: {
     contextLimit: (id: string) => Promise<number>
     preparations: Pick<StrataPreparationService, 'store' | 'list' | 'get' | 'begin' | 'cancel' | 'resume'>
@@ -663,6 +682,9 @@ export interface ControlSnapshot {
   /** The managed container runtimes this user has, and the changes in flight on them. */
   environments: EnvironmentSnapshot[]
   environment_operations: EnvironmentOperation[]
+  splash_operations?: ReturnType<SplashOperations['list']>
+  splash_bindings?: ReturnType<SplashOperations['launchBindings']>
+  splash_maintenance?: ReturnType<SplashMaintenanceService['list']>
   strata_preparations?: ReturnType<StrataPreparationService['list']>
   strata_maintenance?: ReturnType<StrataMaintenanceService['list']>
 }

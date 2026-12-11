@@ -11,6 +11,17 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-10** — [Cancel Splash source removal before authorization](2026-12-10-cancel-splash-source-removal-before-authorization.md)
+- **2026-12-10** — [Launch Splash with the pinned adapter directory](2026-12-10-launch-splash-with-the-pinned-adapter-directory.md)
+- **2026-12-10** — [Recover external Splash bindings from the existing pins](2026-12-10-recover-external-splash-bindings-from-the-existing-pins.md)
+- **2026-12-10** — [Route Splash by exact binding](2026-12-10-route-splash-by-exact-binding.md)
+- **2026-12-10** — [Maintain Splash records and drafts under owner guards](2026-12-10-maintain-splash-records-and-drafts-under-owner-guards.md)
+- **2026-12-10** — [Publish dependent Splash variants in one operation](2026-12-10-publish-dependent-splash-variants-in-one-operation.md)
+- **2026-12-10** — [Reserve a replacement generation before stopping Splash readers](2026-12-10-reserve-a-replacement-generation-before-stopping-splash-readers.md)
+- **2026-12-09** — [Keep the Splash barrier around desktop filesystem writes](2026-12-09-keep-splash-barriers-around-desktop-writes.md)
+- **2026-12-09** — [Reserve a first Splash owner before publishing it](2026-12-09-reserve-a-first-splash-owner-before-publishing.md)
+- **2026-12-09** — [Verify Splash bindings through owner recovery](2026-12-09-verify-splash-bindings-through-owner-recovery.md)
+- **2026-12-09** — [Manage Splash with pinned bundles and local bindings](2026-12-09-manage-splash-with-pinned-bundles-and-local-bindings.md)
 - **2026-12-08** — [Distinguish rejected llama.cpp arguments from unclassified exits](2026-12-08-classify-llamacpp-exit-output.md)
 
 - **2026-12-04** — [Add Atomic Engine as a local GGUF provider](2026-12-04-add-atomic-engine.md)
@@ -345,3 +356,5 @@ add a new one that says which record it supersedes.
 - [2026-12-02 — Preserve the spawn error cause on LiteRT-LM host probe failures](2026-12-02-preserve-host-spawn-cause-on-litert-lm-probe-errors.md)
 - [Recover regenerated Python caches in installed Strata bundles](2026-12-02-recover-regenerated-strata-python-caches.md)
 - [Wait for MLX model readiness before exposing a session](2026-12-10-mlx-model-readiness.md)
+- [Bundle Strata Qwen4 with its own compute and retain DeepSeek Control](2026-12-11-bundle-strata-qwen4-with-deepseek-control.md)
+- [Read a versioned Strata build manifest](2026-12-11-read-the-versioned-strata-feed.md)

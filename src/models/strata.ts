@@ -61,7 +61,7 @@ export interface StrataModelEntry {
 const incompatible = (reason: string): never => {
   throw new AtomicCoreError('MODEL_INCOMPATIBLE', reason)
 }
-const architecture = { qwen38: 'qwen4exp', qwen36: 'qwen35moe', deepseek41: 'deepseek41' }
+const architecture = { qwen38: 'qwen4exp', qwen36: 'qwen35moe', deepseek41: 'deepseek41', qwen4: 'qwen4exp' }
 
 async function readHeader(handle: FileHandle): Promise<GgufMetadata> {
   return readGgufMetadataChunked(
@@ -204,6 +204,13 @@ export class StrataRegistry {
       const shards = descriptor.inputs.weights.map((path) => headers.get(path)!)
       if (shards[0]!.metadata['general.architecture'] !== architecture[descriptor.family])
         incompatible('GGUF architecture differs from Strata family.')
+      if (descriptor.family === 'qwen4') {
+        const meta = shards[0]!.metadata
+        const trunkLayers =
+          Number(meta['qwen4exp.block_count']) - Number(meta['qwen4exp.nextn_predict_layers'] ?? 0)
+        if (trunkLayers !== 40 || meta['qwen4exp.expert_count'] !== '256')
+          incompatible('GGUF geometry differs from the Strata Qwen4 recipe.')
+      }
       if (externalEngram) shards.push(headers.get(externalEngram)!)
       const tensors = String(shards.reduce((sum, shard) => sum + shard.tensor_count, 0))
       for (const [i, shard] of shards.entries()) {

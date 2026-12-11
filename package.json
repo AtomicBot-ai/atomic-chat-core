@@ -1,6 +1,6 @@
 {
   "name": "@atomic-chat/core",
-  "version": "0.24.17",
+  "version": "0.25.2",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AtomicBot-ai/atomic-chat-core.git"

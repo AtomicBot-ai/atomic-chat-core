@@ -57,9 +57,13 @@ export function strataLaunchConfig(descriptor: StrataModelDescriptor, input: Lau
   const exeSuffix = input.platform === 'win32' ? '.exe' : ''
   const deepseek = family === 'deepseek41'
   const qwenDir = join(input.bundle, 'components/qwen')
-  const exe = deepseek
-    ? join(input.bundle, 'components/deepseek', 'strata-dsv41' + exeSuffix)
-    : join(qwenDir, 'strata' + exeSuffix)
+  const compute = {
+    deepseek41: ['components/deepseek', 'strata-dsv41'],
+    qwen4: ['components/qwen4', 'strata'],
+    qwen36: ['components/qwen', 'strata'],
+    qwen38: ['components/qwen', 'strata'],
+  }[family]
+  const exe = join(input.bundle, compute[0]!, compute[1]! + exeSuffix)
   const env: Record<string, string> = {}
   const sycl = input.backend === 'sycl'
   if (sycl) env.ONEAPI_DEVICE_SELECTOR = 'level_zero:' + input.gpuOrdinal
@@ -80,6 +84,32 @@ export function strataLaunchConfig(descriptor: StrataModelDescriptor, input: Lau
     if (settings.memory_mode !== 'auto')
       args.push('--mmap-experts', settings.memory_mode === 'ssd' ? 'on' : 'off')
     args.push('--profile-readonly')
+  } else if (family === 'qwen4') {
+    if (!metal) reject('The Qwen4 recipe requires Metal.')
+    const trunk = join(input.prepared, 'trunk40.gguf')
+    args.unshift(
+      '--pack',
+      pack,
+      '--native',
+      trunk,
+      '--native-dense-gguf',
+      trunk,
+      '--ple-gguf',
+      source(i.weights[1]!)
+    )
+    args.push(
+      '--expert-profile',
+      join(input.bundle, 'control/data/atomic-qwen4-expert-profile.bin'),
+      '--expert-cache',
+      'auto',
+      '--prefill',
+      '4096',
+      '--vram-reserve-mib',
+      '512',
+      '--spec',
+      '2'
+    )
+    if (settings.memory_mode === 'ram') args.push('--ple-io', 'ram')
   } else if (family === 'qwen36') {
     if (metal || input.backend === 'sycl') reject('Qwen3.6 requires a CUDA or HIP Strata build.')
     args.unshift('--native', native)
@@ -137,7 +167,9 @@ export function strataLaunchConfig(descriptor: StrataModelDescriptor, input: Lau
     cwd: join(input.bundle, 'control'),
     tokenizer: join(pack, 'tokenizer'),
     model_name: input.modelId,
-    arch: family === 'qwen38' ? 'qwen4exp' : family === 'qwen36' ? 'qwen35moe' : 'deepseek41',
+    arch: { qwen38: 'qwen4exp', qwen36: 'qwen35moe', deepseek41: 'deepseek41', qwen4: 'qwen4exp_q4_lite' }[
+      family
+    ],
     host: '127.0.0.1',
     port: input.port,
     api_key: input.key,
@@ -150,6 +182,7 @@ export function strataLaunchConfig(descriptor: StrataModelDescriptor, input: Lau
     engine_ready_s: settings.timeout,
     lib_dirs: input.libDirs ?? [],
     backend: input.backend.startsWith('cuda') ? 'cuda' : input.backend,
+    ...(family === 'qwen4' ? { drafting: 'off' } : {}),
     ...(input.backend === 'cuda12' ? { cuda: 12 } : {}),
     ...(!metal && !sycl ? { gpu: input.gpuOrdinal!, gpus_asked: true, gpus_by: 'person' } : {}),
     ...(vision && !deepseek

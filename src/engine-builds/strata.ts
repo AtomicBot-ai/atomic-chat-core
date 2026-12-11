@@ -68,39 +68,49 @@ export const strataDescriptor: EngineDescriptor<StrataManifest> = {
       ctx.platform === 'win32'
         ? { SystemRoot: systemRoot, PATH: join(systemRoot, 'System32') }
         : { PATH: '/usr/bin:/bin' }
-    const python = join(dir, variant.bundle.python)
-    // Isolated Python ignores user site packages and inherited Python variables. Imports never install.
-    const control = release.components.find((c) => c.kind === 'control' && variant.components.includes(c.id))!
-    const imports = [
-      ...new Set([
-        'jinja2',
-        'yaml',
-        'regex',
-        'psutil',
-        'requests',
-        'numpy',
-        'PIL',
-        'gguf',
-        ...control.python_modules!,
-      ]),
-    ]
-    if (imports.some((m) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(m)))
-      throw new AtomicCoreError('ENGINE_INSTALL_FAILED', 'Invalid Strata Python module name.')
-    const script =
-      'import importlib,json,sys; sys.path.insert(0,sys.argv[2]); [importlib.import_module(m) for m in json.loads(sys.argv[1])]; print(sys.version.split()[0])'
-    const result = await run(
-      python,
-      ['-I', '-B', '-c', script, JSON.stringify(imports), join(dir, 'control/third_party/llama.cpp/gguf-py')],
-      { env, cwd: dir, signal, timeout: 30000, maxBuffer: 128 * 1024, windowsHide: true }
-    )
-    if (result.stdout.trim() !== control.python_version)
-      throw new AtomicCoreError(
-        'ENGINE_INSTALL_FAILED',
-        'Packaged Python version differs from Strata manifest.'
-      )
     for (const id of variant.components) {
-      const c = release.components.find((c) => c.id === id)!
-      if (c.kind === 'control') {
+      const c = release.components.find((component) => component.id === id)!
+      const componentRoot = join(dir, variant.bundle.component_roots[c.kind]!)
+      if (c.kind === 'control' || c.kind === 'control-deepseek') {
+        const python = join(
+          componentRoot,
+          c.kind === 'control' ? variant.bundle.python.slice('control/'.length) : c.executable_paths[0]!
+        )
+        // Isolated Python ignores user site packages and inherited Python variables.
+        const imports = [
+          ...new Set([
+            'jinja2',
+            'yaml',
+            'regex',
+            'psutil',
+            'requests',
+            'numpy',
+            'PIL',
+            'gguf',
+            ...c.python_modules!,
+          ]),
+        ]
+        if (imports.some((m) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(m)))
+          throw new AtomicCoreError('ENGINE_INSTALL_FAILED', 'Invalid Strata Python module name.')
+        const script =
+          'import importlib,json,sys; sys.path.insert(0,sys.argv[2]); [importlib.import_module(m) for m in json.loads(sys.argv[1])]; print(sys.version.split()[0])'
+        const result = await run(
+          python,
+          [
+            '-I',
+            '-B',
+            '-c',
+            script,
+            JSON.stringify(imports),
+            join(componentRoot, 'third_party/llama.cpp/gguf-py'),
+          ],
+          { env, cwd: dir, signal, timeout: 30000, maxBuffer: 128 * 1024, windowsHide: true }
+        )
+        if (result.stdout.trim() !== c.python_version)
+          throw new AtomicCoreError(
+            'ENGINE_INSTALL_FAILED',
+            'Packaged Python version differs from Strata manifest.'
+          )
         const probe = await run(
           python,
           [
@@ -108,14 +118,14 @@ export const strataDescriptor: EngineDescriptor<StrataManifest> = {
             '-B',
             '-c',
             'import sys; sys.path.insert(0,sys.argv[1]); from strata_control.atomic_owner import OWNER_CONTRACT; assert OWNER_CONTRACT == 3, "Atomic external-owner contract unavailable"; import strata_cli; print(strata_cli.version())',
-            join(dir, 'control'),
+            componentRoot,
           ],
           { env, cwd: dir, signal, timeout: 30000, maxBuffer: 128 * 1024, windowsHide: true }
         )
         if (probe.stdout.trim() !== c.version)
           throw new AtomicCoreError('ENGINE_INSTALL_FAILED', 'Control version differs from Strata manifest.')
       } else {
-        const binary = join(dir, variant.bundle.component_roots[c.kind]!, c.executable_paths[0]!)
+        const binary = join(componentRoot, c.executable_paths[0]!)
         const probe = await run(binary, ['--version'], {
           env,
           cwd: dir,

@@ -1,3 +1,9 @@
+import {
+  parseCachedSplashManifest,
+  parseSplashManifest,
+  rememberSplashReleases,
+  type SplashManifest,
+} from './splash-manifest.js'
 import { parseAtomicManifest, type AtomicManifest } from './atomic-engine.js'
 import { parseStrataManifest, checkStrataImmutability } from './strata-manifest.js'
 import type { StrataManifest } from './strata-manifest.js'
@@ -667,13 +673,15 @@ export interface ManifestKind<T> {
   parseCached?: (data: unknown) => T
   label: string
   url: string
+  missingDefaultUrlFallback?: string
   urlEnv: string
   parse(data: unknown): T
   cacheFile: string
   /** Pin the source URL and reject changes to an already published build identity. */
   immutableSource?: {
     url(value: string): string
-    check(previous: ManifestDocument<T>, next: ManifestDocument<T>): void
+    check?(previous: ManifestDocument<T>, next: ManifestDocument<T>): void
+    cacheDocument?(previous: unknown, next: unknown): unknown
   }
 }
 
@@ -681,6 +689,7 @@ export interface ManifestKind<T> {
 export interface ManifestOf {
   'atomic-engine': AtomicManifest
   'strata': StrataManifest
+  'splash': SplashManifest
   'sd-cpp': SdcppManifest
   'mlx': MlxManifest
   'foundry-local': FoundryLocalManifest
@@ -749,9 +758,36 @@ export function manifestKinds(layout: DataLayout): {
         },
       },
     },
+    'splash': {
+      label: 'Splash manifest',
+      url: 'https://raw.githubusercontent.com/AtomicBot-ai/atomic-chat-conf/main/backends/splash-manifest.json',
+      urlEnv: 'ATOMIC_SPLASH_MANIFEST_URL',
+      parse: (data) => parseSplashManifest(data, CORE_VERSION),
+      parseCached: (data) => parseCachedSplashManifest(data, CORE_VERSION),
+      cacheFile: join(layout.provider('splash').root, 'splash-manifest.cache.json'),
+      immutableSource: {
+        url(value) {
+          const url = new URL(value)
+          if (
+            !['https:', 'file:'].includes(url.protocol) ||
+            url.username ||
+            url.password ||
+            url.hash ||
+            url.search ||
+            (url.protocol === 'file:' &&
+              (url.hostname || !value.startsWith('file:///') || url.pathname.startsWith('//')))
+          )
+            throw new Error('Expected HTTPS or a local Splash manifest file URL.')
+          return url.href
+        },
+        cacheDocument: rememberSplashReleases,
+      },
+    },
     'strata': {
       label: 'Strata manifest',
-      url: 'https://raw.githubusercontent.com/AtomicBot-ai/atomic-chat-conf/main/backends/strata-manifest.json',
+      url: 'https://raw.githubusercontent.com/AtomicBot-ai/atomic-chat-conf/main/backends/strata-manifest.v2.json',
+      missingDefaultUrlFallback:
+        'https://raw.githubusercontent.com/AtomicBot-ai/atomic-chat-conf/main/backends/strata-manifest.json',
       urlEnv: 'ATOMIC_STRATA_MANIFEST_URL',
       parse: (data) => parseStrataManifest(data, CORE_VERSION),
       cacheFile: join(layout.provider('strata').root, 'strata-manifest.cache.json'),
@@ -838,6 +874,7 @@ export class EngineManifestSource<T> {
   private memory: (ManifestDocument<T> & { fetchedAt: number }) | null = null
   private readonly cachePath: string
   private readonly pinnedUrl?: string
+  private readonly missingDefaultUrlFallback: string | undefined
   private inFlight: Promise<ManifestRead<T>> | null = null
 
   constructor(
@@ -845,6 +882,9 @@ export class EngineManifestSource<T> {
     private readonly deps: EngineManifestSourceDeps
   ) {
     this.cachePath = kind.cacheFile
+    this.missingDefaultUrlFallback = deps.env[kind.urlEnv]?.trim()
+      ? undefined
+      : kind.missingDefaultUrlFallback
     if (kind.immutableSource) {
       this.pinnedUrl = this.sourceUrl()
       if (this.pinnedUrl !== kind.url)
@@ -884,13 +924,19 @@ export class EngineManifestSource<T> {
     let error: string
     try {
       const document: unknown = JSON.parse(
-        await this.fetchText(this.kind.immutableSource?.url(url) ?? url, proxy)
+        await this.fetchText(
+          this.kind.immutableSource?.url(url) ?? url,
+          proxy,
+          url === this.kind.url ? this.missingDefaultUrlFallback : undefined
+        )
       )
       const manifest = this.kind.parse(document)
       const accepted = { manifest, document: this.kind.immutableSource ? document : manifest }
       if (this.kind.immutableSource) {
         const previous = this.memory ?? (await this.readCache())
-        if (previous) this.kind.immutableSource.check(previous, accepted)
+        if (previous) this.kind.immutableSource.check?.(previous, accepted)
+        if (this.kind.immutableSource.cacheDocument)
+          accepted.document = this.kind.immutableSource.cacheDocument(previous?.document, document)
       }
       const fetchedAt = now()
       this.memory = { fetchedAt, ...accepted }
@@ -908,7 +954,7 @@ export class EngineManifestSource<T> {
     return { manifest: cached.manifest, source: 'cache', fetched_at: cached.fetchedAt, error }
   }
 
-  private async fetchText(url: string, proxy: ProxyConfig | null): Promise<string> {
+  private async fetchText(url: string, proxy: ProxyConfig | null, onNotFound?: string): Promise<string> {
     if (url.startsWith('file://')) return (this.deps.readFile ?? defaultReadFile)(fileURLToPath(url))
     if (!url.startsWith('https://')) throw new Error('the source is neither file:// nor https://')
     const timeoutMs = this.deps.timeoutMs ?? ENGINE_MANIFEST_TIMEOUT_MS
@@ -923,6 +969,7 @@ export class EngineManifestSource<T> {
         throw e
       }
     )
+    if (response.status === 404 && onNotFound) return this.fetchText(onNotFound, proxy)
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     return response.text()
   }

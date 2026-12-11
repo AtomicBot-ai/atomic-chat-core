@@ -139,6 +139,12 @@ export function estimateStrata(d: StrataModelDescriptor, input: Inputs): StrataR
         derivative_bytes = 64 * 2 ** 20
         temporary_bytes = 64 * 2 ** 20
         break
+      case 'qwen4':
+        // The trunk rewrite is bounded by the first shard plus space for the pack and its scratch files.
+        derivative_bytes =
+          (d.files.find((file) => file.path === d.inputs.weights[0])?.size ?? weights) + 2 * GiB
+        temporary_bytes = 2 * GiB
+        break
       case 'deepseek41':
         derivative_bytes = 256 * 2 ** 20
         temporary_bytes = 6 * GiB
@@ -150,9 +156,17 @@ export function estimateStrata(d: StrataModelDescriptor, input: Inputs): StrataR
   const qwen36Q4Ram = input.backend === 'cuda' && profileId === 'ud-q4-k-xl-mtp' ? Math.ceil(18.75 + 12) : 32
   const qwen36Ram = profileId === 'q8-0-mtp' ? 52 : profileId === 'ud-q6-k-xl-mtp' ? 44 : qwen36Q4Ram
   const ram =
-    readyPack && input.memoryMode === 'ram'
+    (readyPack || d.family === 'qwen4') && input.memoryMode === 'ram'
       ? strataRamModeBytes(d)
-      : (readyPack ? 32 : d.family === 'qwen36' ? qwen36Ram : d.family === 'deepseek41' ? 16 : 10) * GiB
+      : (readyPack
+          ? 32
+          : d.family === 'qwen36'
+            ? qwen36Ram
+            : d.family === 'deepseek41'
+              ? 16
+              : d.family === 'qwen4'
+                ? 18
+                : 10) * GiB
   // The tested 8 GB CUDA card reports 8188 MiB to NVML. Keep a floor for that card class.
   const qwen36Vram = input.backend === 'cuda' ? QWEN36_CUDA_TEXT_VRAM : 8 * GiB
   // One card must hold the DeepSeek Q8 dense weights; the 2-bit variants use a smaller dense set.

@@ -1,3 +1,4 @@
+import type { SplashOperation, SplashSessionProgress } from './splash.js'
 import type { StrataPreparationOperation } from './strata.js'
 /**
  * Event catalog. Every event the core emits is listed here with its payload. The app's
@@ -209,6 +210,8 @@ export interface CoreEvents {
   'fastflowlm:operation': FastFlowLmOperation
   /** Full durable preparation state; reconnect recovers through GET /strata/preparations. */
   'strata:preparation-changed': StrataPreparationOperation
+  'splash:operation': SplashOperation
+  'splash:session': SplashSessionProgress
 
   /**
    * An sd.cpp or MLX build was installed, removed, or cleaned up at start (spec `engine-builds`):

@@ -15,3 +15,5 @@ export { fastFlowLmHostRequest, fastFlowLmHostReceipt } from './fastflowlm-host-
 
 export * from './strata-contracts.js'
 export * from './strata-digest.js'
+
+export { projectSplashCollection } from './splash-catalog.js'

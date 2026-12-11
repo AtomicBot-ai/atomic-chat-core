@@ -37,6 +37,13 @@ export interface ScanResult {
 }
 
 export class ModelRegistry {
+  private mutationGuard?: (id: string, dir: string, mutate: () => Promise<void>) => Promise<void>
+
+  /** The owner can serialize registry writes with runtimes that share the entry's source files. */
+  guardMutations(guard: (id: string, dir: string, mutate: () => Promise<void>) => Promise<void>): void {
+    this.mutationGuard = guard
+  }
+
   constructor(
     private readonly layout: DataLayout,
     private readonly provider: LocalProviderId = 'llamacpp-upstream'
@@ -104,8 +111,11 @@ export class ModelRegistry {
   /** Write `model.yml`, preserving unknown keys the caller carried over. */
   async write(id: string, doc: ModelYmlInput): Promise<void> {
     const dir = modelDirFromId(this.modelsDir, id)
-    await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, MODEL_YML), serializeModelYml(doc), 'utf8')
+    const write = async () => {
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, MODEL_YML), serializeModelYml(doc), 'utf8')
+    }
+    await (this.mutationGuard ? this.mutationGuard(id, dir, write) : write())
   }
 
   /** Remove the model directory. Refuses an id that escapes the models root. */
@@ -113,7 +123,8 @@ export class ModelRegistry {
     const dir = modelDirFromId(this.modelsDir, id)
     if (!isInside(this.modelsDir, dir))
       throw new AtomicCoreError('INVALID_ARGUMENT', `Refusing to delete outside the models folder`, dir)
-    await rm(dir, { recursive: true, force: true })
+    const remove = () => rm(dir, { recursive: true, force: true })
+    await (this.mutationGuard ? this.mutationGuard(id, dir, remove) : remove())
   }
 
   /** Absolute GGUF and mmproj paths (`resolve_model_by_id_in`: absolute stays, relative joins `<data>`). */

@@ -1,5 +1,5 @@
 /** Browser-safe Strata contracts. Acquisition belongs to clients; preparation belongs to core. */
-export const STRATA_FAMILIES = ['qwen38', 'qwen36', 'deepseek41'] as const
+export const STRATA_FAMILIES = ['qwen38', 'qwen36', 'deepseek41', 'qwen4'] as const
 export type StrataFamily = (typeof STRATA_FAMILIES)[number]
 export type StrataBackend = 'cuda' | 'hip' | 'metal' | 'sycl'
 export type StrataMemoryMode = 'auto' | 'ram' | 'ssd'
@@ -73,7 +73,7 @@ export interface StrataModelDescriptor {
   context_length: number
   engine_release: string
   preparation_abi: 'strata-v1'
-  preparation_recipe_id: 'strata-qwen38-v1' | 'strata-qwen36-v1' | 'strata-deepseek41-v1'
+  preparation_recipe_id: `strata-${StrataFamily}-v1`
   sources: StrataSource[]
   files: StrataFile[]
   inputs: StrataInputs
