@@ -252,6 +252,7 @@ describe('a complete release', () => {
 
   it('names the upstream tag a build is based on only where conf’s manifest naming it says', () => {
     expect(mlxManifestUpstreamTagFor([STAGING, LIVE], MIRROR.tag)).toBe('v0.7.12')
+    expect(mlxManifestUpstreamTagFor([{ releases: [LIVE, STAGING] }], MIRROR.tag)).toBe('v0.7.12')
     // conf main's live manifest predates upstream_tag.
     expect(mlxManifestUpstreamTagFor([STAGING, LIVE], PIN.tag)).toBeNull()
     expect(mlxManifestUpstreamTagFor([undefined, undefined], MIRROR.tag)).toBeNull()

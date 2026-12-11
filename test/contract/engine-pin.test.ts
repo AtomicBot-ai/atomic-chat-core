@@ -528,6 +528,29 @@ describe('engine-pin.mjs reads conf’s MLX manifest as the core does', () => {
       }
     })
 
+  it('pins the same compatible catalog release and source repository as the running core', () => {
+    const current = { ...mlxStaging, min_core_version: '0.25.10' }
+    const baseline = { ...mlxLive, min_core_version: '0.0.0' }
+    const manifest = {
+      schema_version: 1,
+      releases: [current, { ...current, min_core_version: '99999999999999.0.0' }, baseline],
+    }
+    for (const [coreVersion, expected] of [
+      ['0.25.9', baseline.tag_name],
+      ['0.25.10', current.tag_name],
+    ] as const) {
+      const chosen = parseMlxManifest(manifest, coreVersion)
+      expect(chosen.tag_name).toBe(expected)
+      expect(resolveMlxPins({ manifest, coreVersion })).toMatchObject({
+        repo: chosen.upstream_repo,
+        per_platform: { 'macos-arm64': { tag: expected } },
+      })
+    }
+    expect(
+      resolveMlxPins({ manifest: { ...manifest, releases: [current] }, coreVersion: '0.25.9' }).source
+    ).toBe('none')
+  })
+
   it('pins Apple Silicon only, from where the manifest says the core downloads it, with its upstream tag', () => {
     expect(MLX_PIN_PLATFORMS.map((p) => p.platform)).toEqual(['macos-arm64'])
     expect(resolveMlxPins({ manifest: mlxLive, coreVersion: '0.23.0' })).toMatchObject({

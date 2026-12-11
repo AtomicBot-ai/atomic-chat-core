@@ -27,6 +27,10 @@ in the debug resources or source-tree fallback an unexpected installation. An is
 of the app's test harness can be selected with `ATOMIC_APP_E2E_HARNESS`. Keep its process
 isolation and teardown assertions enabled.
 
+## MLX compatibility on an Apple Silicon desktop
+
+Point `ATOMIC_MLX_MANIFEST_URL` at a catalog containing a baseline, a build supported by the app's core, and a more recently published build requiring a newer core. Start the app with its bundled MLX on an isolated data folder. In MLX provider settings, check for updates, install the offered build and load a small MLX model. Confirm the active build's tag matches the compatible entry and send a chat request. Restart with an app bundling an older core on the same folder and confirm the bundled or last compatible build handles the next request.
+
 ## Upstream ROCm on a Linux x64 desktop
 
 Use an isolated app profile on a supported Radeon with the ROCm userspace installed and an

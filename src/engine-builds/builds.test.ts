@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTmpDataFolder } from '../../test/helpers/tmp-data-folder.js'
@@ -44,6 +44,23 @@ async function mlxBuild(
 }
 
 describe('MLX install records', () => {
+  it('only exposes a gated download to compatible readers after a restart or downgrade', async () => {
+    const tag = 'mlxvlm-macos-arm64-aaaaaaa'
+    const dir = await mlxBuild(tag)
+    await writeMlxInstallRecord(dir, {
+      tag,
+      backendId: 'macos-arm64',
+      sha256: null,
+      installedAtMs: 2,
+      publishedAt: null,
+      minCoreVersion: '0.25.1',
+    })
+    // Released single-manifest readers only recognize a top-level string tag.
+    expect(JSON.parse(await readFile(join(dir, 'install.json'), 'utf8'))).not.toHaveProperty('tag')
+    expect(await readMlxInstallRecord(dir, '0.25.0')).toBeUndefined()
+    expect(await readMlxInstallRecord(dir, '0.25.1')).toMatchObject({ tag, minCoreVersion: '0.25.1' })
+  })
+
   it('round-trips the record and lists marked builds with their binary, newest install first', async () => {
     const a = await mlxBuild('mlxvlm-macos-arm64-aaaaaaa', { installedAtMs: 5 })
     const b = await mlxBuild('mlxvlm-macos-arm64-bbbbbbb', { installedAtMs: 9 })

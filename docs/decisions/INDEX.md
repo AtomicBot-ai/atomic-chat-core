@@ -11,6 +11,8 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-11** — [Select MLX builds by core version](2026-12-11-select-mlx-builds-by-core-version.md)
+
 - **2026-12-10** — [Cancel Splash source removal before authorization](2026-12-10-cancel-splash-source-removal-before-authorization.md)
 - **2026-12-10** — [Launch Splash with the pinned adapter directory](2026-12-10-launch-splash-with-the-pinned-adapter-directory.md)
 - **2026-12-10** — [Recover external Splash bindings from the existing pins](2026-12-10-recover-external-splash-bindings-from-the-existing-pins.md)

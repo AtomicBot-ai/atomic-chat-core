@@ -15,7 +15,8 @@ import { AtomicCoreError } from '../contracts/index.js'
 import { locate, samePath } from '../diffusion/containment.js'
 import { INSTALL_RECORD, OWNER_MARKER, runHelpProbe } from '../diffusion/install.js'
 import type { ExitInfo } from '../runtime/llamacpp/index.js'
-import { isDateTime } from './manifest.js'
+import { isDateTime, mlxCoreSupports } from './manifest.js'
+import { CORE_VERSION } from '../version.js'
 
 export const MLX_SERVER_BINARY = 'mlx-server'
 /** The installer's description of its `mlx-server`, written by the desktop Makefile. */
@@ -33,6 +34,7 @@ const isDirectory = (path: string): Promise<boolean> =>
   )
 
 export interface MlxInstallRecord {
+  minCoreVersion?: string
   tag: string
   backendId: string
   sha256: string | null
@@ -48,7 +50,10 @@ export async function writeMlxInstallRecord(
 ): Promise<void> {
   await writeFile(join(dir, OWNER_MARKER), 'atomic-chat\n')
   const file = {
-    tag: record.tag,
+    // Older cores require a top-level tag. Keep gated builds invisible after an app downgrade.
+    ...(record.minCoreVersion && record.minCoreVersion !== '0.0.0'
+      ? { release: { tag: record.tag, minCoreVersion: record.minCoreVersion } }
+      : { tag: record.tag }),
     backendId: record.backendId,
     sha256: record.sha256,
     installedAtMs: record.installedAtMs,
@@ -57,7 +62,10 @@ export async function writeMlxInstallRecord(
   await writeFile(join(dir, INSTALL_RECORD), JSON.stringify(file, null, 2))
 }
 
-export async function readMlxInstallRecord(dir: string): Promise<MlxInstallRecord | undefined> {
+export async function readMlxInstallRecord(
+  dir: string,
+  coreVersion = CORE_VERSION
+): Promise<MlxInstallRecord | undefined> {
   let raw: unknown
   try {
     raw = JSON.parse(await readFile(join(dir, INSTALL_RECORD), 'utf8'))
@@ -65,7 +73,23 @@ export async function readMlxInstallRecord(dir: string): Promise<MlxInstallRecor
     return undefined
   }
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const { tag, backendId, sha256, installedAtMs, publishedAt } = raw as Record<string, unknown>
+  const record = raw as Record<string, unknown>
+  const { backendId, sha256, installedAtMs, publishedAt } = record
+  let tag = record['tag']
+  let minCoreVersion: string | undefined
+  if ('release' in record) {
+    const release = record['release']
+    if (
+      release === null ||
+      typeof release !== 'object' ||
+      !('minCoreVersion' in release) ||
+      !mlxCoreSupports(release.minCoreVersion, coreVersion) ||
+      !('tag' in release)
+    )
+      return undefined
+    tag = release.tag
+    minCoreVersion = release.minCoreVersion
+  }
   if (
     typeof tag !== 'string' ||
     typeof backendId !== 'string' ||
@@ -81,6 +105,7 @@ export async function readMlxInstallRecord(dir: string): Promise<MlxInstallRecor
     installedAtMs,
     publishedAt: isDateTime(publishedAt) ? publishedAt : null,
     dir,
+    ...(minCoreVersion ? { minCoreVersion } : {}),
   }
 }
 
