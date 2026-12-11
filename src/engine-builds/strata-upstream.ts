@@ -131,11 +131,18 @@ export async function assembleStrataUpstream(
       force: false,
       errorOnExist: true,
     })
-    await cp(wheels, join(componentRoot, 'python/lib/python3.12/site-packages'), {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-    })
+    const sitePackages = join(componentRoot, 'python/lib/python3.12/site-packages')
+    const installedModules = new Set((await readdir(sitePackages)).map((name) => name.toLowerCase()))
+    // Copy each wheel entry by name. Bun refuses a directory copy into an existing site-packages.
+    for (const name of await readdir(wheels)) {
+      if (installedModules.has(name.toLowerCase())) invalid('Python dependency already exists: ' + name)
+      await cp(join(wheels, name), join(sitePackages, name), {
+        recursive: true,
+        force: false,
+        errorOnExist: true,
+      })
+      installedModules.add(name.toLowerCase())
+    }
     const pythonDir = await realpath(join(componentRoot, 'python/bin'))
     const python = join(pythonDir, 'python3')
     const binary = await realpath(python)
