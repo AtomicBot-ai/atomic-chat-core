@@ -158,6 +158,7 @@ async function engineBuilds(h: Harness, tag: string) {
       'litert-lm': join(dataFolder, 'litert-lm', 'backends'),
       'atomic-engine': layout.provider('atomic-engine').backendsDir,
       'strata': layout.provider('strata').backendsDir,
+      'splash': layout.provider('splash').backendsDir,
       'fastflowlm': layout.provider('fastflowlm').backendsDir,
       'geniex': join(dataFolder, 'geniex', 'backends'),
       'audio-cpp': layout.audio.backendsDir,
@@ -185,6 +186,7 @@ async function engineBuilds(h: Harness, tag: string) {
         read: async () => ({ manifest: null, source: null, fetched_at: null, error: 'none' }),
       },
       'strata': { read: async () => ({ manifest: null, source: null, fetched_at: null, error: 'none' }) },
+      'splash': { read: async () => ({ manifest: null, source: null, fetched_at: null, error: 'none' }) },
       'fastflowlm': { read: async () => ({ manifest: null, source: null, fetched_at: null, error: 'none' }) },
       'geniex': {
         read: async () => ({ manifest: null, source: null, fetched_at: null, error: 'none' }),
@@ -201,6 +203,7 @@ async function engineBuilds(h: Harness, tag: string) {
       'litert-lm': IDLE_ENGINE_HOST,
       'atomic-engine': IDLE_ENGINE_HOST,
       'strata': IDLE_ENGINE_HOST,
+      'splash': IDLE_ENGINE_HOST,
       'fastflowlm': IDLE_ENGINE_HOST,
       'geniex': IDLE_ENGINE_HOST,
       'audio-cpp': IDLE_ENGINE_HOST,

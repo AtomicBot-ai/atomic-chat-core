@@ -74,7 +74,7 @@ it(
       expect(run.error).toBeUndefined()
       expect(run.status, run.stderr).toBe(1)
       const result = JSON.parse(await readFile(join(directory, 'npu.result.json'), 'utf8'))
-      expect(result).toMatchObject({
+      expect(result, result.log_tail).toMatchObject({
         step_id: 'npu',
         nonce: 'once',
         outcome: 'failed',

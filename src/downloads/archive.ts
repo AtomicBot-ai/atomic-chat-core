@@ -18,14 +18,22 @@ import { retryTransientFs } from './fs-retry.js'
 
 export const UNSUPPORTED_ARCHIVE_MESSAGE = 'Unsupported file format. Only .tar.gz and .zip are supported.'
 
+interface RootedTarArchive {
+  root: string
+  unpackedBytes: number
+}
+
 export async function extractArchive(
   archivePath: string,
   outputDir: string,
-  regularFilesOnly: boolean | 'sibling-symlinks' = false
+  regularFilesOnly: boolean | 'sibling-symlinks' | RootedTarArchive = false
 ): Promise<void> {
   await mkdir(outputDir, { recursive: true })
   if (archivePath.endsWith('.tar.gz') || archivePath.endsWith('.tgz')) {
     let invalid: string | undefined
+    const rooted = typeof regularFilesOnly === 'object' ? regularFilesOnly : undefined
+    const members = new Set<string>()
+    let bytes = 0
     await tarExtract({
       file: archivePath,
       cwd: outputDir,
@@ -42,7 +50,7 @@ export async function extractArchive(
                 (entry.type !== 'File' &&
                   entry.type !== 'Directory' &&
                   !(
-                    regularFilesOnly === 'sibling-symlinks' &&
+                    (regularFilesOnly === 'sibling-symlinks' || rooted) &&
                     entry.type === 'SymbolicLink' &&
                     typeof entry.linkpath === 'string' &&
                     safeEngineMember(entry.linkpath) &&
@@ -53,15 +61,36 @@ export async function extractArchive(
                 invalid = name
                 return false
               }
+              if (rooted) {
+                const path = member.replace(/\/$/, '')
+                const key = path.toLowerCase()
+                if (
+                  (path !== rooted.root && !path.startsWith(rooted.root + '/')) ||
+                  (path === rooted.root && entry.type !== 'Directory') ||
+                  members.has(key)
+                ) {
+                  invalid = name
+                  return false
+                }
+                members.add(key)
+                if (entry.type === 'File') bytes += entry.size
+                if (bytes > rooted.unpackedBytes) {
+                  invalid = name
+                  return false
+                }
+              }
               return true
             },
           }
         : {}),
     })
     if (invalid !== undefined) throw new Error('Unsafe engine archive entry: ' + invalid)
+    if (rooted && bytes !== rooted.unpackedBytes)
+      throw new Error('Engine archive expanded size differs from the manifest.')
     return
   }
   if (archivePath.endsWith('.zip') || archivePath.endsWith('.whl')) {
+    if (typeof regularFilesOnly === 'object') throw new Error('Expected a rooted tar archive.')
     await extractZip(archivePath, outputDir, !!regularFilesOnly)
     return
   }

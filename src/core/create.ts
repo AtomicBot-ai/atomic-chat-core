@@ -1,3 +1,4 @@
+import { projectSplashCollection } from '../client/index.js'
 import { wireAtomicEngine } from './atomic-engine.js'
 import type { AtomicModelCatalog } from '../client/model-catalog.js'
 /**
@@ -20,6 +21,7 @@ import {
   catalogCheckpointFiles,
 } from '../drafters/index.js'
 import { loadHostModelCatalog } from '../models/index.js'
+import { wireSplash } from './splash.js'
 import { wireStrata } from './strata.js'
 import {
   FastFlowLmRuntime,
@@ -131,6 +133,7 @@ import {
   EngineManifestSource,
   IDLE_ENGINE_HOST,
   manifestKinds,
+  splashHostRequirement,
   foundryLocalHostPlatform,
   liteRtLmHostPlatform,
 } from '../engine-builds/index.js'
@@ -944,6 +947,39 @@ export async function createAtomicCore(
         })
       : undefined
     if (flmRuntime) runtimes.set('fastflowlm', flmRuntime)
+    const splashHardware = async () => (await hardware.info()).info
+    const supportsSplash =
+      platform === 'darwin' && !('reason' in splashHostRequirement(await splashHardware()))
+    const splash = supportsSplash
+      ? await wireSplash({
+          layout,
+          build: () => engineBuilds.activeBuild('splash'),
+          catalog: async () => projectSplashCollection(await loadHostModelCatalog(env, fetchFor())),
+          registry(provider) {
+            const registry = registries.get(provider as LocalProviderId)
+            return registry instanceof ModelRegistry ? registry : undefined
+          },
+          settings: () => settings.get('splash'),
+          unifiedMemory: async () => (await splashHardware()).total_memory * 1024 * 1024,
+          sessions: () =>
+            sessionsOf(runtimes).map((session) => ({
+              provider: session.provider as LocalProviderId,
+              modelId: session.model_id,
+              path: session.model_path,
+            })),
+          stop: async (provider, id) => {
+            facade().cancelLoad(provider, id)
+            return (await facade().unload(provider, id)).success
+          },
+          allowedHosts: managedTrustedHosts,
+          claimGpu: gpuResidency.hook('splash'),
+          emit: (name, payload) => emitter.emit(name, payload),
+        })
+      : undefined
+    if (splash) {
+      runtimes.set('splash', splash.runtime)
+      registries.set('splash', new ModelRegistry(layout, 'splash'))
+    }
     const strataFacts = async () =>
       probeStrataHost((await hardware.info()).info, nodeProbeDeps({ platform, arch: process.arch, env }))
     const strata = await wireStrata({
@@ -976,6 +1012,7 @@ export async function createAtomicCore(
     registries.set('strata', new ModelRegistry(layout, 'strata'))
     const engineBuilds: EngineBuildsService = new EngineBuildsService({
       strataHardware: strataFacts,
+      splashHardware,
       env,
       dataFolder: layout.root,
       roots: {
@@ -986,6 +1023,7 @@ export async function createAtomicCore(
         'fastflowlm': layout.provider('fastflowlm').backendsDir,
         'atomic-engine': layout.provider('atomic-engine').backendsDir,
         'strata': layout.provider('strata').backendsDir,
+        'splash': layout.provider('splash').backendsDir,
         'geniex': layout.provider('geniex').backendsDir,
         'audio-cpp': layout.audio.backendsDir,
       },
@@ -1012,6 +1050,7 @@ export async function createAtomicCore(
           log,
         }),
         'strata': new EngineManifestSource(engineManifestKinds.strata, { env, fetchFor, log }),
+        'splash': new EngineManifestSource(engineManifestKinds.splash, { env, fetchFor, log }),
         'geniex': new EngineManifestSource(engineManifestKinds.geniex, { env, fetchFor, log }),
         'audio-cpp': new EngineManifestSource(engineManifestKinds['audio-cpp'], { env, fetchFor, log }),
       },
@@ -1048,6 +1087,7 @@ export async function createAtomicCore(
         'fastflowlm': flmRuntime?.engineHost() ?? IDLE_ENGINE_HOST,
         'atomic-engine': atomicEngine.runtime.engineHost(),
         'strata': strata.runtime.engineHost(),
+        'splash': splash?.runtime.engineHost() ?? IDLE_ENGINE_HOST,
         'geniex': geniexRuntime ? geniexRuntime.engineHost() : IDLE_ENGINE_HOST,
         'audio-cpp': audio.engineHost(),
       },
@@ -1285,6 +1325,7 @@ export async function createAtomicCore(
         ((platform === 'linux' || platform === 'win32') && process.arch === 'x64'),
       fastflowlm: flmHost.platform !== null,
       geniex: geniexHost.platform !== null,
+      splash: supportsSplash,
     })) {
       const kind = ENGINE_KINDS[engine]
       if (kind === 'llamacpp') {
@@ -1337,6 +1378,13 @@ export async function createAtomicCore(
     }
     const engines = new EnginesService({ engines: engineHandles })
 
+    if (splash) {
+      for (const [provider, registry] of registries) {
+        if (registry instanceof ModelRegistry)
+          registry.guardMutations((id, dir, mutate) => splash.guardMutation(provider, id, dir, mutate))
+      }
+    }
+
     const control = await ControlServer.start(
       {
         token,
@@ -1374,6 +1422,7 @@ export async function createAtomicCore(
         fastFlowLmOperations,
         fastFlowLmPreparation: async () => (await flmPreparation()).plan,
         strata,
+        ...(splash ? { splash } : {}),
         nativeModelChecks: {
           'atomic-engine': atomicEngine.check,
           'strata': strata.check,
@@ -1442,6 +1491,36 @@ export async function createAtomicCore(
         },
         models: {
           capabilities: async (provider, modelId) => {
+            if (provider === 'splash') {
+              if (!splash) throw unknownProvider(provider, runtimes.keys())
+              const facts = splash.runtime.capabilities(modelId)
+              const binding = splash.operations.launchBinding(modelId, facts?.variant, facts?.owner)
+              if (!binding) throw new AtomicCoreError('MODEL_NOT_FOUND', 'Splash binding was not found.')
+              return {
+                modelId,
+                ...(facts
+                  ? {
+                      contextPlan: {
+                        maxCtx: facts.contextLength,
+                        recommendedCtx: facts.contextLength,
+                        basis: 'engine' as const,
+                      },
+                    }
+                  : {}),
+                ...(facts?.trainedContext !== undefined && { maxCtxTrain: facts.trainedContext }),
+                mmprojExists: facts?.vision ?? false,
+                isDecision: false,
+                isEmbedding: false,
+                vision: facts?.vision ?? false,
+                tools: facts?.tools ?? false,
+                reasoning: facts?.reasoning ?? false,
+                structured_output: facts?.structuredOutput ?? false,
+                audio: false,
+                gemmaMtp: false,
+                dflash: true,
+                dflashDrafts: [],
+              }
+            }
             if (provider === 'atomic-engine') {
               const m = (await atomicEngine.check({ model_id: modelId })).models[0]
               if (!m)
@@ -1707,6 +1786,7 @@ export async function createAtomicCore(
       lock,
       runtimes,
       registries,
+      ...(splash ? { splashGuardLoad: splash.guardLoad } : {}),
       control,
       log,
       controlToken: token,

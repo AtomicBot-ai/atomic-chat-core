@@ -45,6 +45,8 @@ import type {
   SdcppManifest,
 } from './manifest.js'
 import { compareBuilds } from './order.js'
+import { splashDescriptor } from './splash.js'
+import type { SplashHost, SplashRelease } from './splash-manifest.js'
 import {
   audioBackendKindOf,
   audiocppHostChoice,
@@ -65,6 +67,8 @@ import type { GeniexHostPlatform } from '../runtime/geniex/chip.js'
 
 /** One build on disk as the service sees it. */
 export interface Build extends EngineBuildRef {
+  splashRelease?: SplashRelease
+  splashHostCompatible?: boolean
   atomicRelease?: AtomicRelease
   atomicHostCompatible?: boolean
   atomicVariant?: AtomicVariant
@@ -108,6 +112,7 @@ export type EngineHostPlatform =
 
 /** What a row may read from the service's dependencies. */
 export interface EngineContext {
+  splashHardware?: (() => Promise<SplashHost>) | undefined
   strataHardware?: (() => Promise<StrataHostFacts>) | undefined
   /** This engine's `<data>/…/backends`. */
   env?: NodeJS.ProcessEnv | undefined
@@ -142,6 +147,7 @@ export interface HostChoice {
 export type ArchiveRef = Omit<BuildArchive, 'sha256' | 'size'> & { sha256?: string; size?: number }
 
 export interface BuildRecordInfo {
+  splashRelease?: SplashRelease
   atomicRelease?: AtomicRelease
   strataRelease?: StrataRelease
   minCoreVersion?: string
@@ -160,6 +166,7 @@ export interface BuildRecordInfo {
 }
 
 export interface BuildRelease {
+  splashRelease?: SplashRelease
   atomicRelease?: AtomicRelease
   strataRelease?: StrataRelease
   min_core_version?: string
@@ -550,6 +557,7 @@ export const ENGINE_DESCRIPTORS: { [K in EngineBuildId]: EngineDescriptor<Manife
   'fastflowlm': fastFlowLmDescriptor,
   'atomic-engine': atomicEngineDescriptor,
   'strata': strataDescriptor,
+  'splash': splashDescriptor,
   'geniex': geniex,
   'audio-cpp': audiocpp,
 }

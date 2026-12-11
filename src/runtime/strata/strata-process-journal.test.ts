@@ -33,9 +33,10 @@ async function fixture() {
 }
 it('persists launch intent before children exist and retains an unresolved launch after restart', async () => {
   const f = await fixture()
-  await f.journal.begin(intent)
+  const deepseek = { ...intent, controlRoot: 'control-deepseek' as const }
+  await f.journal.begin(deepseek)
   const reopened = await StrataProcessJournal.open(f.root, 'scope-1', f.verify)
-  expect(reopened.list()[0]).toMatchObject({ ...intent, launchComplete: false, processes: [] })
+  expect(reopened.list()[0]).toMatchObject({ ...deepseek, launchComplete: false, processes: [] })
   expect(await reopened.confirmStopped(generation)).toBe(false)
   expect(reopened.list()).toHaveLength(1)
   // A caller may attest that launch never happened only after proving its command/owner is gone.

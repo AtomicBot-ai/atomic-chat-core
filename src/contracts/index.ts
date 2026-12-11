@@ -29,3 +29,5 @@ export * from './runs.js'
 export * from './context.js'
 
 export * from './strata.js'
+
+export * from './splash.js'

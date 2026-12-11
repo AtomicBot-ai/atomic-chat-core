@@ -38,7 +38,7 @@ async function regular(root: string, path: string) {
 
 // CPython can import these modules directly from their pinned .py when the cache is absent.
 function hasCacheSource(path: string, sources: Set<string>): boolean {
-  if (!path.startsWith('control/python/')) return false
+  if (!/^(control|control-deepseek)\/python\//.test(path)) return false
   const source = path.replace(/\/__pycache__\/([A-Za-z_]\w*)\.cpython-\d+(?:\.opt-[12])?\.pyc$/, '/$1.py')
   return source !== path && sources.has(source)
 }
@@ -135,6 +135,8 @@ export async function verifyStrataBundle(
       if (!paths.has(root + '/' + path)) invalid('missing component executable')
   }
   if (!paths.has(variant.bundle.python)) invalid('missing bundled Python')
+  if (variant.families.includes('qwen4') && !paths.has('control/data/atomic-qwen4-expert-profile.bin'))
+    invalid('missing Qwen4 expert profile')
   async function walk(prefix: string) {
     for (const item of await readdir(join(dir, prefix), { withFileTypes: true })) {
       const path = prefix ? prefix + '/' + item.name : item.name
@@ -226,12 +228,12 @@ export async function readStrataBuilds(root: string, coreVersion: string): Promi
 export async function assertStrataBuildPath(
   dataRoot: string,
   path: string,
-  engine: 'strata' | 'atomic-engine' = 'strata'
+  engine: 'strata' | 'atomic-engine' | 'splash' = 'strata'
 ): Promise<void> {
   const { canonicalizeExistingPrefix } = await import('../downloads/index.js')
   const rest = relative(join(dataRoot, engine, 'backends'), resolve(path))
   if (!rest || rest === '..' || rest.startsWith('..' + sep) || isAbsolute(rest))
-    invalid('outside Strata build root')
+    invalid('outside ' + engine + ' build root')
   const expected = resolve(await canonicalizeExistingPrefix(dataRoot), relative(dataRoot, path))
   if (relative(expected, await canonicalizeExistingPrefix(path)) !== '') invalid('redirected build path')
   const existing = await lstat(path).catch((e: NodeJS.ErrnoException) => {

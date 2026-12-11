@@ -1,6 +1,10 @@
 {
   "_comment": "Files exempt from the sibling-test rule. Key = repo-relative path, value = reason. Keep this short.",
   "files": {
+    "src/core/splash.ts": "The wiring is exercised through the real core by test/contract/splash-control.test.ts and through the compiled app-core by test/e2e/splash.test.ts.",
+    "src/runtime/splash/launch.ts": "test/e2e/splash.test.ts exercises distinct launch IDs for the same public model and variant across owners, including rebind and restart.",
+    "src/runtime/splash/legacy-writes.ts": "test/contract/splash-control.test.ts exercises writer identity, overlapping paths and durable leases through the authenticated control API.",
+    "src/server/control/routes/splash.ts": "The routes are exercised through the real authenticated control server by test/contract/splash-control.test.ts and test/e2e/splash.test.ts.",
     "src/runtime/strata/strata-http.ts": "The gateway is exercised over real loopback HTTP by test/contract/strata-http.test.ts, including upstream readiness, credential isolation and cancellation.",
     "src/server/control/routes/strata.ts": "The registered routes are exercised through the core's real HTTP server and client by test/contract/strata-control.test.ts and test/e2e/strata-maintenance.test.ts.",
     "src/server/public/static-assets.generated.ts": "Generated string constants (scripts/import-app-static.mjs); the served bytes are pinned by sha256 in the proxy-http replay fixtures.",

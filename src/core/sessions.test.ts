@@ -2,6 +2,9 @@ import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import type * as NodeOs from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import type { SessionInfo } from '../contracts/index.js'
+import { ExternalSessions, type LocalRuntime } from '../runtime/index.js'
+import { LocalSessions } from './sessions.js'
 
 // The default window and its growth are sized by the machine's RAM below 16 GiB (load-plan.ts,
 // tested there). These end-to-end cases count growth steps from the 32K default, so the host's own
@@ -25,6 +28,57 @@ import { hostPid } from '../runtime/shared/index.js'
 import { AtomicCore } from './index.js'
 
 useCoreHarness()
+
+it('reports new Splash generations and routes exact binding IDs while releasing the load guard', async () => {
+  const alias = 'splash-binding:' + 'a'.repeat(64)
+  const base: SessionInfo = {
+    model_id: 'qwen',
+    model_path: '/fixture/model',
+    pid: 123,
+    port: 4321,
+    api_key: 'fixture',
+    is_embedding: false,
+    generation: 'previous',
+  }
+  const next = { ...base, generation: 'next' }
+  let active: SessionInfo | undefined = base
+  const release = vi.fn()
+  const runtime: LocalRuntime = {
+    list: () => (active ? [active] : []),
+    findSession: (id) => (id === alias ? active : undefined),
+    getLoadedModels: () => (active ? [active.model_id] : []),
+    isLoading: () => true,
+    load: vi.fn(async () => (active = next)),
+    unload: vi.fn(async () => ({ success: true })),
+    autoIncreaseCtx: vi.fn<LocalRuntime['autoIncreaseCtx']>(),
+    recreateSession: vi.fn<LocalRuntime['recreateSession']>(),
+    shutdown: vi.fn<LocalRuntime['shutdown']>(),
+  }
+  const guard = vi.fn(async () => release)
+  const sessions = new LocalSessions({
+    layout: data.layout,
+    instanceId: 'splash-test',
+    runtimes: new Map([['splash', runtime]]),
+    externalSessions: new ExternalSessions({ emit: () => {} }),
+    runtime: () => runtime,
+    assertRunning: () => {},
+    guardLoad: guard,
+    increaseCtx: runtime.autoIncreaseCtx,
+    recreateSession: runtime.recreateSession,
+  })
+  try {
+    expect(await sessions.acquire('splash', alias, {})).toMatchObject({ created: true, session: next })
+    expect(await sessions.acquire('splash', alias, {})).toMatchObject({ created: false, session: next })
+    expect(sessions.localTarget('splash', alias)).toMatchObject({ modelId: 'qwen', generation: 'next' })
+    active = undefined
+    expect(sessions.localTarget('splash', alias)).toBeUndefined()
+    expect(await sessions.acquire('splash', alias, {})).toMatchObject({ created: false, session: next })
+    expect(guard).toHaveBeenCalledWith('splash', alias)
+    expect(release).toHaveBeenCalledTimes(3)
+  } finally {
+    await sessions.releaseAll()
+  }
+})
 
 describe.skipIf(!CAN_INSTALL_FAKE_BACKEND)('serving a model end to end', () => {
   it('passes an injected CPU feature set into the real load plan', async () => {

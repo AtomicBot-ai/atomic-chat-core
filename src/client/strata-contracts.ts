@@ -3,6 +3,7 @@ import type { StrataModelDescriptor } from '../contracts/index.js'
 import type { AtomicCatalogEntry, AtomicModelCatalog } from './model-catalog.js'
 
 const recipes = {
+  qwen4: { weights: 2, drafting: 'none', roles: {} },
   qwen38: {
     weights: 2,
     drafting: 'dflash2',
@@ -31,6 +32,7 @@ const recipes = {
     },
   },
 } as const
+const qwen4Profile = 'qwen4-ud-q4-k-xl'
 const cudaProfiles = {
   'swift-iq2-xs': { family: 'qwen38', drafting: 'none' },
   'swift-iq3-xxs': { family: 'qwen38', drafting: 'none' },
@@ -73,6 +75,7 @@ const cudaProfiles = {
 >
 
 const baseProfiles = {
+  [qwen4Profile]: 'qwen4',
   'iq3-xxs-dflash2': 'qwen38',
   'q2-0-dflash2': 'qwen38',
   'iq3-s-dflash2': 'qwen38',
@@ -174,6 +177,7 @@ export function parseStrataDescriptor(value: unknown): StrataModelDescriptor {
   // These profiles are qualified for the CUDA catalog of this release.
   const profileId = d.profile_id === undefined ? d.variant_id : d.profile_id
   check(id(profileId), 'profile id')
+  if (family === 'qwen4') check(profileId === qwen4Profile, 'Qwen4 profile')
   const profile = strataCudaProfile(profileId)
   if (d.profile_id !== undefined) {
     const profileFamily =
@@ -188,7 +192,7 @@ export function parseStrataDescriptor(value: unknown): StrataModelDescriptor {
   const drafting = metalText ? 'none' : (profile?.drafting ?? recipe.drafting)
   const weightCount = profile?.weights ?? recipe.weights
   const splitCount = weightCount + Number(profile?.externalEngram ?? false)
-  const roles = metalText
+  const roles: Record<string, string> = metalText
     ? { engram: 'engram', engram_metadata: 'engram-metadata', expert_profile: 'expert-profile' }
     : drafting !== 'none'
       ? { ...recipe.roles, ...(profile?.externalEngram ? { engram_metadata: 'weights' } : {}) }
@@ -196,7 +200,9 @@ export function parseStrataDescriptor(value: unknown): StrataModelDescriptor {
         ? { vision: 'vision', ple: 'ple', embedding: 'embedding', expert_profile: 'expert-profile' }
         : family === 'qwen38'
           ? { vision: 'vision', expert_profile: 'expert-profile' }
-          : { vision: 'vision' }
+          : family === 'qwen4'
+            ? recipe.roles
+            : { vision: 'vision' }
   check(
     typeof d.name === 'string' &&
       d.name.trim() &&
@@ -339,6 +345,7 @@ export function parseStrataDescriptor(value: unknown): StrataModelDescriptor {
   )
   if (metalText)
     check(same(d.compatible_variants, ['macos-arm64-metal']), 'text-only DeepSeek requires Metal')
+  if (family === 'qwen4') check(same(d.compatible_variants, ['macos-arm64-metal']), 'Qwen4 requires Metal')
   for (const v of d.compatible_variants) {
     check(id(v), 'host variant')
     check(!profile || /-cuda(?:12|13)$/.test(v), 'CUDA-only profile')
@@ -357,6 +364,7 @@ export function parseStrataDescriptor(value: unknown): StrataModelDescriptor {
   )
   keys(caps, ['chat', 'tools', 'reasoning', 'vision', 'structured_output'])
   if (metalText) check(caps.vision === false, 'text-only DeepSeek cannot declare vision')
+  if (family === 'qwen4') check(caps.vision === false, 'Qwen4 recipe requires text-only inputs')
   const req = d.requirements
   check(
     record(req) &&
@@ -379,7 +387,7 @@ export function parseStrataDescriptor(value: unknown): StrataModelDescriptor {
   check(
     same(req.disk_components, ['sources', 'derivatives', 'temporary', 'previous-installation']) &&
       same(req.memory_components, ['ram', 'vram', 'unified-memory']) &&
-      same(req.memory_modes, family === 'qwen36' ? ['auto', 'ram'] : ['auto', 'ram', 'ssd']),
+      same(req.memory_modes, ['qwen36', 'qwen4'].includes(family) ? ['auto', 'ram'] : ['auto', 'ram', 'ssd']),
     'resource components'
   )
   const capReq = d.capability_requirements
@@ -414,14 +422,19 @@ export function parseStrataDescriptor(value: unknown): StrataModelDescriptor {
 
 export function parseStrataDefinition(entry: AtomicCatalogEntry): StrataModelDescriptor {
   check(
-    (entry.kind === 'strata' || entry.kind === 'strata-cuda' || entry.kind === 'strata-profile') &&
+    (entry.kind === 'strata' ||
+      entry.kind === 'strata-cuda' ||
+      entry.kind === 'strata-profile' ||
+      entry.kind === 'strata-qwen4') &&
       entry.format === 'strata' &&
       entry.files === undefined &&
       entry.omit_revisions === undefined,
     'catalog format'
   )
   const d = parseStrataDescriptor(entry.definition)
-  check((d.profile_id !== undefined) === (entry.kind === 'strata-profile'), 'entry profile')
+  check((d.family === 'qwen4') === (entry.kind === 'strata-qwen4'), 'Qwen4 entry kind')
+  if (d.family !== 'qwen4')
+    check((d.profile_id !== undefined) === (entry.kind === 'strata-profile'), 'entry profile')
   if (!d.profile_id)
     check(Boolean(strataCudaProfile(d.variant_id)) === (entry.kind === 'strata-cuda'), 'entry kind')
   check(
@@ -441,6 +454,7 @@ export function projectStrataCollection(catalog: AtomicModelCatalog) {
     ['strata-models', 'strata'],
     ['strata-cuda-models', 'strata-cuda'],
     ['strata-profile-models', 'strata-profile'],
+    ['strata-qwen4-models', 'strata-qwen4'],
   ] as const) {
     const collection = catalog.collections[name]
     if (collection === undefined) continue

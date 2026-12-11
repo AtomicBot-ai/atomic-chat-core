@@ -1,5 +1,6 @@
 import { registerLoraRoutes } from './routes/loras.js'
 import { registerDrafterRoutes } from './routes/drafters.js'
+import { registerSplashRoutes } from './routes/splash.js'
 import { registerStrataRoutes } from './routes/strata.js'
 /**
  * Composes the control route table from its families. Registration order is the matching order
@@ -59,6 +60,13 @@ export function buildRouter(deps: ControlServerDeps, self: () => ControlServer |
     optimal_backends: deps.backends.optimalSnapshot(),
     environments: deps.environmentsSnapshot?.() ?? [],
     environment_operations: deps.environmentOperations?.() ?? [],
+    ...(deps.splash
+      ? {
+          splash_operations: deps.splash.operations.list(),
+          splash_bindings: deps.splash.operations.launchBindings(),
+          splash_maintenance: deps.splash.maintenance.list(),
+        }
+      : {}),
     ...(deps.strata
       ? {
           strata_preparations: deps.strata.preparations.store
@@ -76,6 +84,7 @@ export function buildRouter(deps: ControlServerDeps, self: () => ControlServer |
   registerClientRoutes(router, deps, ctx)
   registerFastFlowLmRoutes(router, deps, ctx)
   registerStrataRoutes(router, deps, ctx)
+  registerSplashRoutes(router, deps, ctx)
   registerLoraRoutes(router, deps, ctx)
   registerDrafterRoutes(router, deps, ctx)
   registerModelRoutes(router, deps, ctx)

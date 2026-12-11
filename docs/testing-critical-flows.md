@@ -252,3 +252,11 @@ Windows reported a valid Authenticode signature for the installed Qwen4
 executable. All three Windows sessions reported 131,072 tokens in Auto.
 After publication, a fresh core profile also installed the Metal archive
 from the public GitHub release URL and selected r2.
+
+## Splash
+
+| Flow | Grade | Evidence | Gap |
+| --- | --- | --- | --- |
+| Verify and activate a standalone Splash bundle | Partial | Splash manifest and engine-build unit tests exercise host selection, immutable IDs, cache recovery, invalid archives, cancellation and ownership. The compiled app-core installs through a local HTTPS fixture. The pinned 1.8.0 archive from conf installs on an M4 Max using bundled Python. | Real upgrade across two Splash releases. |
+| Prepare a local model and route a chat session | Partial | Splash unit tests exercise the MLX handoff, recovered process ownership, startup cancellation, timeout, readiness identity and effective limits. Through the compiled app-core, a fixture streams reasoning, tool calls and usage, accepts an image and a schema, observes a disconnected client and serves the next request. The fixture's owned process exits after an app-core crash. On the M4 Max running macOS 27.2.1, real Splash 1.8.0 prepares and streams AtomicChat Qwen4 IQ3_S and the original Q4_K_M Compact with the catalogue-pinned Qwen4 DFlash2. The pinned Qwen3.8 2-bit MLX TextOnly and Prism Ternary Bonsai 2.5 PQ2_0 pass with their shared pinned Qwen3.8 draft. All four text sessions pass cancellation, the next request, offline owner restart and process-group exit. The standalone Splash profile stays intact. | Live vision, Compact v2, other model pairs and desktop acceptance. |
+| Keep bindings and protect file maintenance | Partial | Splash contract tests use authenticated HTTP and restart. The durable decision tests cover rollback, identity aliases, failed reader eviction and replay. The compiled app-core reuses an absolute path from a legacy Strata `model.yml`, switches variants, and detaches one binding while preserving the other binding and its shared draft. | Desktop-side maintenance adoption and acceptance across all owners. |

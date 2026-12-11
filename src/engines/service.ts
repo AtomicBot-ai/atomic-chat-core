@@ -58,9 +58,11 @@ export function hostEngines(
     geniex?: boolean
     fastflowlm?: boolean
     atomicEngine?: boolean
+    splash?: boolean
   } = {}
 ): EngineId[] {
   return ENGINE_IDS.filter((engine) => {
+    if (engine === 'splash') return platform === 'darwin' && host.splash === true
     if (engine === 'mlx') return platform === 'darwin'
     if (engine === 'foundry-local') return host.foundryLocal === true
     if (engine === 'litert-lm') return host.liteRtLm === true

@@ -1,0 +1,486 @@
+{
+  "header": {
+    "schema_version": 1,
+    "splash_version": "1.8.0"
+  },
+  "sources": {
+    "incoai-qwen3.8-flash-next-dflash2": {
+      "repo": "incoai/Qwen3.8-Flash-Next-DFlash2",
+      "revision": "a22a1744e85c17364dcc54a6a420af7135d4c7f6",
+      "access": "public",
+      "license": "apache-2.0",
+      "files": {
+        "config.json": {
+          "size": 1236,
+          "sha256": "2409575986f9ea24d455343eb469c0e6940def5edab1d1be503bb8eb4cc3b1b9"
+        },
+        "model.safetensors": {
+          "size": 1206140008,
+          "sha256": "d6723f2a359eaf33ec0c95f22ae8edda896774020c552296a85e1913b4d3186f"
+        }
+      }
+    },
+    "incoai-qwen4-35b-a3b-dflash2": {
+      "repo": "incoai/Qwen4-35B-A3B-DFlash2",
+      "revision": "c5a9152602aa9af9165e518f1df3aa09688217fe",
+      "access": "public",
+      "license": "apache-2.0",
+      "files": {
+        "config.json": {
+          "size": 2072,
+          "sha256": "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f"
+        },
+        "model.safetensors": {
+          "size": 790326328,
+          "sha256": "9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1"
+        }
+      }
+    },
+    "ista-daslab-qwen4-35b-a3b-gsq-rco-gguf": {
+      "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+      "revision": "5ad37d0645bfce69cab202c1077fad1243e25bed",
+      "access": "public",
+      "license": "apache-2.0",
+      "files": {
+        "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf": {
+          "size": 15537914144,
+          "sha256": "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033"
+        },
+        "ngram/Qwen4-35B-A3B-ngram-BF16.gguf": {
+          "size": 40960917696,
+          "sha256": "7acac59cc1bc60d702b85cb99bee81f9912a011b91e6051f836af5d45f70ad49"
+        },
+        "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf": {
+          "size": 21760487616,
+          "sha256": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"
+        }
+      }
+    },
+    "mlx-community-qwen3.8-flash-next-4bit": {
+      "repo": "mlx-community/Qwen3.8-Flash-Next-4bit",
+      "revision": "07b5dc6c54600a359b87f1e53e7adf6351c72a2c",
+      "access": "public",
+      "files": {
+        "chat_template.jinja": {
+          "size": 8952,
+          "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"
+        },
+        "config.json": {
+          "size": 80817,
+          "sha256": "8da41ff81dd216be279dfd4070d3eb2b9b84517c3f892351b32e5680e6e1d6ce"
+        },
+        "generation_config.json": {
+          "size": 202,
+          "sha256": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"
+        },
+        "model-00001-of-00022.safetensors": {
+          "size": 5280741020,
+          "sha256": "879e2028f98cc983b750ed876a005f1ad125e0cb61fb4f49c93695350eefe45c"
+        },
+        "model-00002-of-00022.safetensors": {
+          "size": 5250035198,
+          "sha256": "e4ac7254b17359f728bda19da413278c399b14b5ef849817febc73a223894060"
+        },
+        "model-00003-of-00022.safetensors": {
+          "size": 5250035225,
+          "sha256": "bed34392682d6431b612af18438aa7f43091cfa29f71cd78133211302676544d"
+        },
+        "model-00004-of-00022.safetensors": {
+          "size": 5250035223,
+          "sha256": "7dc7d7f0887777814665f9b0674788dced9d7263eb42c12e9f44d4cb823c5cf2"
+        },
+        "model-00005-of-00022.safetensors": {
+          "size": 5250035221,
+          "sha256": "ac100ce27255aba1f11b09f2ee9b35edd108a307f5699a9dafee878668688abd"
+        },
+        "model-00006-of-00022.safetensors": {
+          "size": 5250035245,
+          "sha256": "7b330de2e041d8cee9a03b2b58e4e34b22983692f1e702c19caf58d09ad25aa0"
+        },
+        "model-00007-of-00022.safetensors": {
+          "size": 5066621630,
+          "sha256": "51dbb8e92a5be5ad79a8a3ddf7da8f1696a01e093de0045c45e7b67a4d6a355f"
+        },
+        "model-00008-of-00022.safetensors": {
+          "size": 5333449292,
+          "sha256": "eece6ac6c12a46c817f0eb4e334437c80eb8d4106bea7618c7b44c40662d5dfb"
+        },
+        "model-00009-of-00022.safetensors": {
+          "size": 5333449234,
+          "sha256": "b0f449ff11c75bc0fc092ef306c8b6fdfe07b401d93b52b1557302cc1c9a1b15"
+        },
+        "model-00010-of-00022.safetensors": {
+          "size": 4966447785,
+          "sha256": "6b9a74feb7a6aaeaac0d886b6dae312bfdc96eae7122f5b6f923cb9a1ed607f2"
+        },
+        "model-00011-of-00022.safetensors": {
+          "size": 5337575168,
+          "sha256": "03bb7d1be20bea990ce2cade373a3725b180a181cbc7f5549d9ba467979c4144"
+        },
+        "model-00012-of-00022.safetensors": {
+          "size": 4963058775,
+          "sha256": "21c581028c4ae75a97cd5dadc37fc578f495c6a8229b5f25d35fd7f32b2efea4"
+        },
+        "model-00013-of-00022.safetensors": {
+          "size": 5333449335,
+          "sha256": "f14e42d49a1421cd4c1b37719771a55a9c979789d9159ebc8f73a901b196df43"
+        },
+        "model-00014-of-00022.safetensors": {
+          "size": 5333449483,
+          "sha256": "c198a9ba1c99f91e54330e34f94ab758c1f2e9f246585f0eedba0f416fd066d1"
+        },
+        "model-00015-of-00022.safetensors": {
+          "size": 4966447881,
+          "sha256": "4991656e138e6c80015e0b4b31acd628c97601522c59f3fe94121e991efa74fa"
+        },
+        "model-00016-of-00022.safetensors": {
+          "size": 5337575126,
+          "sha256": "0f7b724c1ae85e13443e462878208c9924e5baf47cf56670801384ca1e589cc2"
+        },
+        "model-00017-of-00022.safetensors": {
+          "size": 4963058693,
+          "sha256": "55f2f67618487b8eacf8f5e36758281d7d91b5458c260cb8b6665004dbf5ec69"
+        },
+        "model-00018-of-00022.safetensors": {
+          "size": 5333449369,
+          "sha256": "67ba9ee0b88bb5961a14992748c021c87f8a59bd2efd9c65509e36076a6e3229"
+        },
+        "model-00019-of-00022.safetensors": {
+          "size": 5333449485,
+          "sha256": "65c34375b932fb13ecfb27c2588f326450e54604616bde870b38e1c8e96070a0"
+        },
+        "model-00020-of-00022.safetensors": {
+          "size": 4966447817,
+          "sha256": "1a56d13e3ef8c80bfd1f571c93cab708a7b2b6aaa1dd958df4fd51f90d0d1eaf"
+        },
+        "model-00021-of-00022.safetensors": {
+          "size": 5337575118,
+          "sha256": "42b36361206e0bfbbbf24dba154d28d4fc46163d22aac3edb90574ee1dd8fb58"
+        },
+        "model-00022-of-00022.safetensors": {
+          "size": 2083001924,
+          "sha256": "6388ae50b68ffffc8c46e568345ffa95d31d9b647fcc64c2670f15c8549e602a"
+        },
+        "model.safetensors.index.json": {
+          "size": 421944,
+          "sha256": "3581f8d40a330d40009d0417359f5f75b7cf79e9f8fc48ba0b1461eabd43dd5f"
+        },
+        "tokenizer.json": {
+          "size": 19989325,
+          "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+        },
+        "tokenizer_config.json": {
+          "size": 1165,
+          "sha256": "792fa3f0cb88b111e54ef3134c873531008c4df471d108da17903426e308aa7b"
+        },
+        "vocab.json": {
+          "size": 6722759,
+          "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+        }
+      }
+    },
+    "sliderforthewin-looped-qwen4-35b-a3b": {
+      "repo": "sliderforthewin/Looped-Qwen4-35B-A3B",
+      "revision": "1574631bdf25566d969a65292cc41234da4228c8",
+      "access": "public",
+      "license": "mit",
+      "files": {
+        "mlx/default_t2/loop_adapter_mlx.json": {
+          "size": 799,
+          "sha256": "614a2011c0f32c84901ca74021c77368bb0f91f8db8b3e1a16b40e28a60b1cc3"
+        },
+        "mlx/default_t2/loop_adapter_mlx.safetensors": {
+          "size": 23891136,
+          "sha256": "29ad0883ac13cae577831a80fd68779f416fac9efb453212aef7c17526b42833"
+        },
+        "mlx/default_t3/loop_adapter_mlx.json": {
+          "size": 799,
+          "sha256": "b7ad4f04d3fd4265a3a7a4ad7a08de13ef24db60d0053e0c539336e63c0cc0f8"
+        },
+        "mlx/default_t3/loop_adapter_mlx.safetensors": {
+          "size": 24515568,
+          "sha256": "48a982575a45f3da3a5afb3845418cf8ba154d68e696b377ee6262486d498d66"
+        }
+      }
+    }
+  },
+  "profiles": [
+    {
+      "id": "flash-mlx",
+      "family": "Qwen3.8-Flash-Next",
+      "format": "mlx",
+      "quant": "4bit",
+      "card": {
+        "id": "hf:mlx-community/qwen3.8-flash-next-4bit",
+        "title": "Qwen3.8-Flash-Next-4bit"
+      },
+      "recommended": true,
+      "target": {
+        "source": "mlx-community-qwen3.8-flash-next-4bit",
+        "files": [
+          {
+            "path": "config.json",
+            "role": "config"
+          },
+          {
+            "path": "generation_config.json",
+            "role": "config"
+          },
+          {
+            "path": "model.safetensors.index.json",
+            "role": "index"
+          },
+          {
+            "path": "model-00001-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00002-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00003-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00004-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00005-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00006-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00007-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00008-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00009-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00010-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00011-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00012-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00013-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00014-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00015-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00016-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00017-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00018-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00019-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00020-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00021-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "model-00022-of-00022.safetensors",
+            "role": "weight"
+          },
+          {
+            "path": "tokenizer.json",
+            "role": "tokenizer"
+          },
+          {
+            "path": "tokenizer_config.json",
+            "role": "tokenizer"
+          },
+          {
+            "path": "vocab.json",
+            "role": "tokenizer"
+          },
+          {
+            "path": "chat_template.jinja",
+            "role": "template"
+          }
+        ]
+      },
+      "draft": {
+        "source": "incoai-qwen3.8-flash-next-dflash2",
+        "files": [
+          {
+            "path": "config.json",
+            "role": "config"
+          },
+          {
+            "path": "model.safetensors",
+            "role": "weight"
+          }
+        ]
+      }
+    },
+    {
+      "id": "qwen4-shared-ple-bf16",
+      "family": "Qwen4-35B-A3B",
+      "format": "gguf",
+      "quant": "IQ3_XXS",
+      "card": {
+        "id": "hf:ista-daslab/qwen4-35b-a3b-gsq-rco-gguf",
+        "title": "Qwen4-35B-A3B-GSQ-RCO-GGUF"
+      },
+      "recommended": true,
+      "target": {
+        "source": "ista-daslab-qwen4-35b-a3b-gsq-rco-gguf",
+        "files": [
+          {
+            "path": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+            "role": "weight"
+          },
+          {
+            "path": "ngram/Qwen4-35B-A3B-ngram-BF16.gguf",
+            "role": "ple",
+            "install_path": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+          }
+        ]
+      },
+      "draft": {
+        "source": "incoai-qwen4-35b-a3b-dflash2",
+        "files": [
+          {
+            "path": "config.json",
+            "role": "config"
+          },
+          {
+            "path": "model.safetensors",
+            "role": "weight"
+          }
+        ]
+      },
+      "adapters": [
+        {
+          "source": "sliderforthewin-looped-qwen4-35b-a3b",
+          "files": [
+            {
+              "path": "mlx/default_t2/loop_adapter_mlx.json",
+              "role": "config"
+            },
+            {
+              "path": "mlx/default_t2/loop_adapter_mlx.safetensors",
+              "role": "weight"
+            }
+          ]
+        },
+        {
+          "source": "sliderforthewin-looped-qwen4-35b-a3b",
+          "files": [
+            {
+              "path": "mlx/default_t3/loop_adapter_mlx.json",
+              "role": "config"
+            },
+            {
+              "path": "mlx/default_t3/loop_adapter_mlx.safetensors",
+              "role": "weight"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen4-shared-ple-q8",
+      "family": "Qwen4-35B-A3B",
+      "format": "gguf",
+      "quant": "IQ3_XXS",
+      "card": {
+        "id": "hf:ista-daslab/qwen4-35b-a3b-gsq-rco-gguf",
+        "title": "Qwen4-35B-A3B-GSQ-RCO-GGUF"
+      },
+      "recommended": false,
+      "target": {
+        "source": "ista-daslab-qwen4-35b-a3b-gsq-rco-gguf",
+        "files": [
+          {
+            "path": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+            "role": "weight"
+          },
+          {
+            "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf",
+            "role": "ple",
+            "install_path": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+          }
+        ]
+      },
+      "draft": {
+        "source": "incoai-qwen4-35b-a3b-dflash2",
+        "files": [
+          {
+            "path": "config.json",
+            "role": "config"
+          },
+          {
+            "path": "model.safetensors",
+            "role": "weight"
+          }
+        ]
+      },
+      "adapters": [
+        {
+          "source": "sliderforthewin-looped-qwen4-35b-a3b",
+          "files": [
+            {
+              "path": "mlx/default_t2/loop_adapter_mlx.json",
+              "role": "config"
+            },
+            {
+              "path": "mlx/default_t2/loop_adapter_mlx.safetensors",
+              "role": "weight"
+            }
+          ]
+        },
+        {
+          "source": "sliderforthewin-looped-qwen4-35b-a3b",
+          "files": [
+            {
+              "path": "mlx/default_t3/loop_adapter_mlx.json",
+              "role": "config"
+            },
+            {
+              "path": "mlx/default_t3/loop_adapter_mlx.safetensors",
+              "role": "weight"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

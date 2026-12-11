@@ -1,3 +1,4 @@
+import { projectSplashCollection } from './splash-catalog.js'
 import { parseStrataDefinition, projectStrataCollection } from './strata-contracts.js'
 import {
   type FastFlowLmCatalogOptions,
@@ -84,7 +85,7 @@ export function parseAtomicModelCatalog(
       if (flmVariants.has(variant_id)) throw new Error('Duplicate FastFlowLM variant')
       flmVariants.add(variant_id)
     }
-    if (entry.kind === 'strata' || entry.kind === 'strata-cuda' || entry.kind === 'strata-profile')
+    if (['strata', 'strata-cuda', 'strata-profile', 'strata-qwen4'].includes(entry.kind))
       parseStrataDefinition(entry as unknown as AtomicCatalogEntry)
     sources(entry.definition)
     if (entry.kind === 'chat' && (!Array.isArray(entry.files) || entry.files.length === 0))
@@ -104,7 +105,13 @@ export function parseAtomicModelCatalog(
       }
   }
   const catalog = value as unknown as AtomicModelCatalog
-  for (const name of ['recommended', 'fastflowlm-models', 'strata-models', ...Object.keys(fields)])
+  for (const name of [
+    'recommended',
+    'fastflowlm-models',
+    'strata-models',
+    'splash-models',
+    ...Object.keys(fields),
+  ])
     projectAtomicModelCollection(catalog, name, true, options)
   return catalog
 }
@@ -116,6 +123,7 @@ export function projectAtomicModelCollection(
   pinned = true,
   options: FastFlowLmCatalogOptions = {}
 ): AtomicCatalogRecord {
+  if (name === 'splash-models') return { ...projectSplashCollection(catalog) }
   if (name === 'strata-models') return projectStrataCollection(catalog)
   if (name === 'fastflowlm-models') return projectFastFlowLmCollection(catalog, options)
   const collection = catalog.collections[name]

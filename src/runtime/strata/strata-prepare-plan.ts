@@ -11,7 +11,11 @@ export interface StrataPreparedOutput {
 export interface StrataPreparationStep {
   id: string
   tool:
-    'tools/iq_pack.py' | 'tools/strata_tokenizer.py' | 'tools/dflash2_pack.py' | 'tools/dsv41/pack_gguf.py'
+    | 'tools/iq_pack.py'
+    | 'tools/strata_tokenizer.py'
+    | 'tools/dflash2_pack.py'
+    | 'tools/dsv41/pack_gguf.py'
+    | 'tools/qwen4_split_gguf.py'
   args: string[]
   outputs: StrataPreparedOutput[]
 }
@@ -57,6 +61,40 @@ export function strataPreparationPlan(
   if (profile && backend !== 'cuda')
     throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'The Strata preparation profile requires CUDA.')
   if (profile?.readyPack) return { gpuRequired: false, steps: [], readyPack: true }
+  if (d.family === 'qwen4') {
+    if (backend !== 'metal')
+      throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'The Qwen4 recipe requires Metal.')
+    const trunk = output('trunk40.gguf')
+    return {
+      gpuRequired: false,
+      steps: [
+        {
+          id: 'qwen4-trunk',
+          tool: 'tools/qwen4_split_gguf.py',
+          args: ['--gguf', source(d.inputs.weights[0]!), '--out', trunk],
+          outputs: [{ path: 'trunk40.gguf' }],
+        },
+        {
+          id: 'tokenizer',
+          tool: 'tools/strata_tokenizer.py',
+          args: ['--gguf', trunk, '--out', output('pack')],
+          outputs: tokenizer,
+        },
+        {
+          id: 'model-pack',
+          tool: 'tools/iq_pack.py',
+          args: ['--gguf', trunk, '--out', output('pack'), '--compat-bf16'],
+          outputs: [
+            ...tokenizer,
+            { path: 'pack/native_experts.txt' },
+            { path: 'pack/index.txt' },
+            { path: 'pack/dense.bin' },
+            { path: 'pack/conversions.json' },
+          ],
+        },
+      ],
+    }
+  }
   if (d.family === 'qwen36') {
     if (!['cuda', 'hip'].includes(backend) || (!profile && profileId !== 'ud-q4-k-xl-mtp'))
       throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'Unsupported Qwen3.6 preparation profile.')

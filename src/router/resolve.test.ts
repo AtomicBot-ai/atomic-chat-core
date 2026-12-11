@@ -89,10 +89,10 @@ describe('modelIdsMatch', () => {
 })
 
 describe('LOCAL_SEARCH_ORDER', () => {
-  it('appends Strata after the existing local providers without changing their precedence', () => {
+  it('appends Splash after the existing local providers without changing their precedence', () => {
     // vllm after atomic-prism, which core 0.10.0 shipped (change add-vllm-runtime, D11); sglang after
     // vllm by the same rule (change add-sglang-runtime, D8); foundry-local after sglang (add-foundry-local, D5);
-    // litert-lm after foundry-local (add-litert-lm-runtime, task 6.1); geniex last (add-geniex-runtime, task 6.1).
+    // litert-lm after foundry-local (add-litert-lm-runtime, task 6.1); geniex after litert-lm.
     expect(LOCAL_SEARCH_ORDER).toEqual([
       'llamacpp',
       'llamacpp-upstream',
@@ -107,6 +107,7 @@ describe('LOCAL_SEARCH_ORDER', () => {
       'fastflowlm',
       'strata',
       'atomic-engine',
+      'splash',
     ])
   })
 })

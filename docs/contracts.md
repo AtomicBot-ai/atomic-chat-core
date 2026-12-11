@@ -407,6 +407,12 @@ its descendants are confirmed gone. Process-ledger recovery requires the
 bundled Atomic owner contract version 3. Hardware and live qualification
 remain tracked in OpenSpec.
 
+Strata bundle adapter contract 2 adds `components/qwen4/` and
+`control-deepseek/` inside the same installed build. The optional
+`strata-qwen4-models` catalog collection carries the `strata-qwen4-v1`
+recipe. A DeepSeek process journal entry records the alternate Control root
+so recovery can locate it independently of model files.
+
 ## Desktop DSpark drafters
 
 The authenticated control API serves upstream GGUF drafters independently of chat models.
@@ -435,3 +441,115 @@ The engine-build, settings, session and download cancellation APIs use `atomic-e
 Core checks all GGUF shard digests before load. The native stdio adapter serves text chat,
 streaming, reasoning and qualified tool calls through the authenticated core session. Selecting Atomic Engine for a public model ID
 requires an Atomic Engine session. An empty release manifest offers no installation.
+
+## Splash additive control contract
+
+Splash engine builds use the `splash` engine ID with the `macos-arm64` build key. The core gates
+availability on a native arm64 process, macOS 26.4 or newer and an identified Apple M3 or later.
+`ATOMIC_SPLASH_MANIFEST_URL` accepts HTTPS or an absolute local `file:///` URL. The manifest cache is
+scoped by source and retains the identities of releases withdrawn from the current catalog.
+`ATOMIC_MODEL_CATALOG_URL` can point at the local conf catalog for profile checks. Its
+`collections.splash-models` collection is optional.
+
+For each Splash binding, the snapshot includes `launch_id`, a stable address derived from the
+public model ID, variant and exact owner. The desktop uses it as the model ID for lifecycle,
+capabilities and chat. The running session also accepts the existing public name. An ambiguous
+public name requires the caller to choose an owner and variant or use the exact launch ID.
+
+Under `/atomic/v1/models/splash`, the authenticated control API provides these operations.
+
+- `POST /check` accepts `{descriptor}` or `{model_id, variant_id?, owner?}`. A descriptor includes the
+  owner, public model and variant IDs, family, source format and quant, text-only choice, optional
+  conf profile ID and the selected file set. Each file has a group, role, relative installation
+  path, size, SHA-256 and optional absolute local path. A pinned profile includes the other
+  choices on its catalogue card, applicable roles, vision availability and optional adapters.
+  An exact catalogue plan has metadata compatibility. A prepared binding with verified local files
+  and the current build has local compatibility. Unknown layouts require the bundled engine's check.
+  The fingerprint is available once all local inputs and a compatible build can be identified.
+  The draft key follows the draft pins across variants and source locations.
+  Disk estimates report transfer and unverified bytes separately. Per volume they report retained
+  bytes, staging, peak usage, required free space and any shortfall. Before load, requested
+  settings and host memory are descriptive. A running session supplies the effective context and
+  memory bounds reported by Splash.
+- `POST /rebind-plan` accepts `{launch_id, fingerprint, folder}` for an external binding. The
+  absolute folder supplies the original relative paths for the target and vision files. The
+  response includes the same owner, variant, file pins and auxiliary paths, plus `rebind_from`.
+  Use that descriptor in the normal check and prepare operations to verify the replacement files.
+- `POST /prepare` accepts `{request_id, expected_fingerprint, descriptor, disposition?, rebind_from?}`. It
+  returns a durable operation. The default disposition installs a new binding.
+  A moved source uses `rebind_from` with the previous fingerprint and the same variant and file pins.
+  An active reader must stop before rebinding. Preparation verifies the files at the new location.
+  `disposition: candidate` leaves a prepared replacement available for maintenance.
+  `GET /operations/:id`, `POST /operations/:id/cancel` with `{}`, and `splash:operation` all carry
+  the full operation and revision. Replaying a request ID returns the same operation. The snapshot
+  includes `splash_operations`, `splash_bindings` and `splash_maintenance`.
+- `POST /maintenance` previews a change to an owner key. `expected_version` is the SHA-256 of
+  the registered owner's `model.yml`. A detach specifies the bound model and variant and uses that
+  binding's fingerprint. A replace supplies a prepared candidate operation and the expected
+  digest of the candidate `model.yml`. A remove or replace of an external owner is refused.
+  The `install` action omits `expected_version` and reserves an exact managed owner and
+  `generation_path` before the library contains a record. `/check` and candidate `/prepare`
+  accept the reservation ID in the descriptor and verify only that generation's target files.
+  A `replace` request with the old `expected_version` and no candidate also reserves a
+  generation. Existing published sources remain readable until confirmation begins.
+  A single-variant `replace` request with an already prepared candidate can use its original
+  fields. Replacement of several dependent variants requires a reservation.
+- `POST /maintenance/:id/plan-replacement` takes `candidate_operation_id` for the verified
+  primary candidate. The original form returns the descriptors for other affected variants in
+  the same registry. Adding `include_registries: true` returns `{descriptors, registries}`.
+  Each secondary registry entry contains an exact managed `owner` and `expected_version`.
+  Matching target and vision files share the candidate generation, while each variant retains
+  its draft, adapter and binding identity. A secondary record must describe the same weight
+  and optional projector using its existing pointer fields.
+- `POST /maintenance/:id/stage` takes the primary candidate operation ID, optional
+  `additional_candidate_operation_ids` in descriptor order, and the exact UTF-8 bytes of the
+  proposed `model.yml`. If secondary registries are present, `secondary_registry_updates`
+  adds the exact `model_yml` bytes to each planned registry entry. Core verifies the full
+  dependency set and its preparations before accepting confirmation. On commit it publishes
+  the bindings together after every registry record matches the recorded decision.
+  `POST /maintenance/:id/cancel` releases an undecided generation reservation and retains the
+  source files.
+- `POST /draft-cleanup` takes a request `id`, executor `pid`, and `draft_key`. It grants a
+  filesystem lease only for the corresponding private auxiliary directory, after checking
+  that bindings, preparations and sessions have released it. The desktop also checks saved
+  jobs and only removes files covered by its ownership record. Use `POST /legacy-write/finish`
+  to release the lease.
+- `POST /maintenance/:id/confirm` accepts the preview revision and dependency list. A remove or replace also names the executor PID. A refreshed
+  preview requires confirmation. Once affected readers stop, the response grants an operation
+  permit. For a reserved generation the owner may supply a v4 UUID as the permit, after
+  saving it locally, to recover on a lost response. `POST /maintenance/:id/decide` takes the
+  permit and the owner's ready/refuse result,
+  persists the decision and returns it. The owner can recover the decision through
+  `GET /maintenance/:id`. `POST /maintenance/:id/finish` checks the permit, executor identity and
+  registered version. Rollback also verifies the original source paths and affected bindings.
+  Committed replacements verify candidate files before publication. A failed or interrupted confirmation requires
+  a fresh preview. The owner keeps recoverable file generations until it can finish the decision.
+  On first-install commit the owner publishes the exact staged marker. Core verifies the
+  marker digest and candidate files at finish before exposing the binding.
+
+The native macOS host acquires a filesystem writer lease with
+`POST /legacy-write` and `{id, pid, paths}`. This route only grants exclusion.
+The host performs the filesystem action. The lease uses the same range of
+paths and file identities as Splash maintenance and remains in effect across
+core restart while the original process identity is alive. Core refuses leases
+that overlap a binding, a preparation, a reservation or private draft and
+transfer storage. `POST /legacy-write/finish` takes the same `{id, pid}` after
+every write has completed or drained. The journal lives in
+`<data>/atomic-core/splash/legacy-writes/`.
+
+Splash builds occupy `<data>/splash/backends/<release-id>/macos-arm64/`. Runtime build metadata is
+stored beside the unpacked bundle. Foreign model files remain in their owner's library. Splash-owned
+model files belong under `<data>/splash/models/`, with shared draft sources under
+`<data>/splash/auxiliary/`. The core's preparation cache uses
+`<data>/splash/cache/<release-id>/<fingerprint>/`. The app-owned core keeps its preparation, maintenance
+and process journals under `<data>/atomic-core/splash/`.
+
+The ordinary local model load accepts the Splash variant ID in `overrides.variant_id` and an exact owner in `overrides.owner` when IDs collide.
+While a variant is loading, a request for a different variant or owner returns `SPLASH_OPERATION_CONFLICT`. Settings
+apply at load time. An automatic context, memory or concurrency value delegates the choice to
+Splash. `vision: off` requires a text-only prepared variant. Enabling persistent SSD cache stores
+it within the preparation's private profile and release scope. A ready session reports effective
+capabilities through the usual model endpoint. A startup or recovery update carries its
+`generation` in `splash:session`. The private Python server uses its own key and address. The
+session gateway exposes `GET /v1/models` and `POST /v1/chat/completions`. Closing the chat
+connection cancels the private upstream request.

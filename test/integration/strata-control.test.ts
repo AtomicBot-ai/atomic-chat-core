@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import { StrataControlProcess } from '../../src/runtime/strata/strata-control-process.js'
 
 const bundle = process.env['ATOMIC_TEST_STRATA_TREE']
+const deepseekControl = process.env['ATOMIC_TEST_STRATA_CONTROL_ROOT'] === 'control-deepseek'
 it.skipIf(!bundle)('runs pinned Control profile/status with packaged Python and no user state', async () => {
   const scopeDir = await mkdtemp(join(tmpdir(), 'strata-control-native-'))
   try {
@@ -12,9 +13,14 @@ it.skipIf(!bundle)('runs pinned Control profile/status with packaged Python and 
     const control = await StrataControlProcess.open({
       platform: process.platform,
       bundleDir: bundle!,
+      ...(deepseekControl ? { controlRoot: 'control-deepseek' as const } : {}),
       python: join(
         bundle!,
-        process.platform === 'win32' ? 'control/python/python.exe' : 'control/python/bin/python3'
+        deepseekControl
+          ? 'control-deepseek/python/bin/python3'
+          : process.platform === 'win32'
+            ? 'control/python/python.exe'
+            : 'control/python/bin/python3'
       ),
       scopeDir,
       ownerPid: process.pid,
@@ -31,7 +37,8 @@ it.skipIf(!bundle)('runs pinned Control profile/status with packaged Python and 
     await writeFile(
       config,
       JSON.stringify({
-        exe: join(bundle!, 'components/qwen/strata'),
+        exe: join(bundle!, deepseekControl ? 'components/deepseek/strata-dsv41' : 'components/qwen/strata'),
+        ...(deepseekControl ? { arch: 'deepseek41' } : {}),
         tokenizer: join(scopeDir, 'tokenizer'),
         args: [],
       }),

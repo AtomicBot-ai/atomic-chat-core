@@ -206,6 +206,7 @@ export function statusForCode(code: ErrorCode): number {
     case 'NOT_CONFIGURED':
     case 'CANCELLED':
     case 'ENGINE_UPDATE_REQUIRED':
+    case 'SPLASH_OPERATION_CONFLICT':
     case 'MANAGED_OPERATION_CONFLICT':
     case 'MANAGED_REVISION_CONFLICT':
     case 'MANAGED_CONSENT_REQUIRED':

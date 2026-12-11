@@ -10,7 +10,7 @@ describe('Strata manifest', () => {
     expect(strataBuildKey('../strata-0.1.59-r2')).toBeNull()
   })
   it.each([
-    ['future adapter', 'adapter_contract_version', 2],
+    ['future adapter', 'adapter_contract_version', 3],
     ['future core', 'minimum_core_version', '999.0.0'],
     ['unknown ABI', 'preparation_abi', 'strata-v99'],
   ])('skips %s before interpreting its payload', (_, key, value) => {
@@ -94,5 +94,34 @@ describe('Strata manifest', () => {
     expect(() => checkStrataImmutability(old, next)).toThrow(/Immutable/)
     next.releases[0]!.release_id = 'strata-0.1.59-r3'
     expect(() => checkStrataImmutability(old, next)).not.toThrow()
+  })
+  it('keeps the existing native components in a Qwen4 bundle and rejects missing roles', () => {
+    const old = structuredClone(fixture.releases[0]!)
+    const next = structuredClone(old)
+    const variant = next.variants[0]!
+    const qwen = next.components.find((component) => component.kind === 'qwen')!
+    const control = next.components.find((component) => component.kind === 'control')!
+    Object.assign(next, {
+      release_id: 'strata-0.1.77-r1',
+      engine_version: '0.1.77',
+      adapter_contract_version: 2,
+    })
+    next.components.push(
+      { ...qwen, id: 'metal-qwen4', kind: 'qwen4', version: '0.1.77' },
+      { ...control, id: 'deepseek-control', kind: 'control-deepseek' }
+    )
+    variant.components.push('metal-qwen4', 'deepseek-control')
+    variant.families.push('qwen4')
+    Object.assign(variant.bundle.component_roots, {
+      'qwen4': 'components/qwen4',
+      'control-deepseek': 'control-deepseek',
+    })
+    const both = { schema_version: 1, releases: [old, next] }
+    expect(parseStrataManifest(both, '0.25.1').releases).toEqual([next, old])
+    variant.families.splice(variant.families.indexOf('deepseek41'), 1)
+    expect(() => parseStrataManifest(both, '0.25.1')).toThrow(/retains existing model families/)
+    variant.families.push('deepseek41')
+    variant.components.pop()
+    expect(() => parseStrataManifest(both, '0.25.1')).toThrow(/missing\/duplicate role/)
   })
 })

@@ -12,6 +12,7 @@ export * from './install.js'
 export * from './service.js'
 
 export * from './strata-manifest.js'
+export { parseSplashManifest, splashHostRequirement } from './splash-manifest.js'
 
 export { readStrataBuilds, verifyStrataBundle } from './strata-install.js'
 export type { Build } from './engines.js'

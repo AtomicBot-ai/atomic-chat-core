@@ -1208,3 +1208,36 @@ describe('FastFlowLM client routes', () => {
     ])
   })
 })
+
+it('encodes Splash preparation and maintenance IDs and sends the complete replacement plan', async () => {
+  const calls: unknown[] = []
+  const control = new CoreClient({
+    baseUrl: 'http://localhost',
+    token: 'fixture',
+    fetch: async (url, init) => {
+      calls.push([
+        new URL(String(url)).pathname,
+        init?.method ?? 'GET',
+        init?.body ? JSON.parse(String(init.body)) : null,
+      ])
+      return Response.json({})
+    },
+  })
+  const id = 'a/b'
+  const stage = { candidate_operation_id: 'candidate', model_yml: 'name: Splash' }
+  await control.cancelSplashOperation(id)
+  await control.splashMaintenance(id)
+  await control.planSplashRegistryReplacement(id, 'candidate')
+  await control.stageSplashInstall(id, stage)
+  const root = '/atomic/v1/models/splash'
+  expect(calls).toEqual([
+    [`${root}/operations/a%2Fb/cancel`, 'POST', {}],
+    [`${root}/maintenance/a%2Fb`, 'GET', null],
+    [
+      `${root}/maintenance/a%2Fb/plan-replacement`,
+      'POST',
+      { candidate_operation_id: 'candidate', include_registries: true },
+    ],
+    [`${root}/maintenance/a%2Fb/stage`, 'POST', stage],
+  ])
+})

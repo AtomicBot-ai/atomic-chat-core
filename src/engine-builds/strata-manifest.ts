@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { StrataFamily } from '../contracts/index.js'
+import { STRATA_FAMILIES, type StrataFamily } from '../contracts/index.js'
 
 export type StrataPlatform = 'windows-x64' | 'linux-x64' | 'macos-arm64' | 'linux-arm64-spark'
 export type StrataComputeBackend = 'cuda12' | 'cuda13' | 'hip' | 'metal' | 'sycl'
@@ -25,7 +25,7 @@ export interface StrataBlob {
 }
 export interface StrataComponent extends StrataBlob {
   id: string
-  kind: 'control' | 'qwen' | 'deepseek'
+  kind: 'control' | 'control-deepseek' | 'qwen' | 'deepseek' | 'qwen4'
   version: string
   platform: StrataPlatform
   backend?: StrataComputeBackend
@@ -48,14 +48,20 @@ export interface StrataVariant {
   bundle: StrataBlob & {
     bundle_manifest_sha256: string
     python: string
-    component_roots: { control: 'control'; qwen: 'components/qwen'; deepseek?: 'components/deepseek' }
+    component_roots: {
+      'control': 'control'
+      'control-deepseek'?: 'control-deepseek'
+      'qwen': 'components/qwen'
+      'deepseek'?: 'components/deepseek'
+      'qwen4'?: 'components/qwen4'
+    }
   }
 }
 export interface StrataRelease {
   release_id: string
   engine_version: string
   minimum_core_version: string
-  adapter_contract_version: 1
+  adapter_contract_version: 1 | 2
   preparation_abi: 'strata-v1'
   control_versions: string[]
   components: StrataComponent[]
@@ -182,7 +188,7 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
     )
     if (
       compare(r.minimum_core_version, coreVersion) > 0 ||
-      r.adapter_contract_version !== 1 ||
+      ![1, 2].includes(r.adapter_contract_version as number) ||
       r.preparation_abi !== 'strata-v1'
     )
       continue
@@ -202,6 +208,7 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
       Array.isArray(r.components) && r.components.length && Array.isArray(r.variants) && r.variants.length,
       'components/variants'
     )
+    const qwen4Contract = r.adapter_contract_version === 2
     const components = new Map<string, StrataComponent>()
     for (const c of r.components) {
       object(
@@ -213,7 +220,8 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
         typeof c.id === 'string' &&
           id(c.id) &&
           !components.has(c.id) &&
-          ['control', 'qwen', 'deepseek'].includes(String(c.kind)) &&
+          (['control', 'qwen', 'deepseek'].includes(String(c.kind)) ||
+            (qwen4Contract && ['qwen4', 'control-deepseek'].includes(String(c.kind)))) &&
           typeof c.platform === 'string' &&
           Object.hasOwn(matrix, c.platform) &&
           version(c.version) &&
@@ -229,10 +237,12 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
         object(n, ['name', 'license', 'url', 'sha256'])
         check(text(n.name) && text(n.license) && https(n.url) && digest(n.sha256), 'notice')
       }
-      if (c.kind === 'control') {
+      if (c.kind === 'control' || c.kind === 'control-deepseek') {
         check(
           r.control_versions.includes(c.version) &&
             c.backend === undefined &&
+            (c.kind !== 'control-deepseek' ||
+              (c.version === '0.1.59' && c.executable_paths[0] === 'python/bin/python3')) &&
             version(c.python_version) &&
             typeof c.structured_output === 'boolean',
           'Control identity'
@@ -247,7 +257,9 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
         )
       } else
         check(
-          c.version === r.engine_version &&
+          (qwen4Contract && c.kind !== 'qwen4'
+            ? compare(c.version as string, r.engine_version) <= 0
+            : c.version === r.engine_version) &&
             typeof c.backend === 'string' &&
             Object.hasOwn(vendors, c.backend) &&
             c.python_version === undefined &&
@@ -309,8 +321,14 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
       )
       strings(v.families)
       check(
-        v.families.every((f) => ['qwen38', 'qwen36', 'deepseek41'].includes(f)),
+        v.families.every((f) => (STRATA_FAMILIES as readonly string[]).includes(f)),
         'family'
+      )
+      check(
+        v.families.includes('qwen4') === qwen4Contract &&
+          (!qwen4Contract ||
+            (v.backend === 'metal' && v.families.includes('qwen38') && v.families.includes('deepseek41'))),
+        'Qwen4 requires Metal and retains existing model families'
       )
       check(
         !v.families.includes('qwen36') ||
@@ -349,7 +367,9 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
       const selected = v.components.map((id) => {
         const c = components.get(id)
         check(
-          c && c.platform === v.platform && (c.kind === 'control' || c.backend === v.backend),
+          c &&
+            c.platform === v.platform &&
+            (c.kind === 'control' || c.kind === 'control-deepseek' || c.backend === v.backend),
           'incompatible component'
         )
         used.add(id)
@@ -360,6 +380,7 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
         new Set(roles).size === roles.length &&
           roles.includes('control') &&
           (!v.families.some((f) => f.startsWith('qwen')) || roles.includes('qwen')) &&
+          (!qwen4Contract || (roles.includes('qwen4') && roles.includes('control-deepseek'))) &&
           (!v.families.includes('deepseek41') || roles.includes('deepseek')),
         'missing/duplicate role'
       )
@@ -382,7 +403,7 @@ export function parseStrataManifest(raw: unknown, coreVersion: string): StrataMa
       object(b.component_roots, roles)
       for (const role of roles)
         check(
-          b.component_roots[role] === (role === 'control' ? role : 'components/' + role),
+          b.component_roots[role] === (role.startsWith('control') ? role : 'components/' + role),
           'component root'
         )
     }
