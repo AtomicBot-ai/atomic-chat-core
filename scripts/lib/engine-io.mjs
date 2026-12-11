@@ -26,7 +26,7 @@ export const CONF_FILES = {
   sdcppStaging: 'backends/sdcpp-manifest.staging.json',
   audiocpp: 'backends/audiocpp-manifest.json',
   audiocppStaging: 'backends/audiocpp-manifest.staging.json',
-  mlx: 'backends/mlx-manifest.json',
+  mlx: 'backends/mlx-releases.json',
   mlxStaging: 'backends/mlx-manifest.staging.json',
 }
 

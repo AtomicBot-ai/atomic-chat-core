@@ -24,6 +24,7 @@ import {
   manifestKinds,
   MLX_MANIFEST_URL,
   parseMlxManifest,
+  mlxCoreSupports,
   parseSdcppManifest,
   SDCPP_MANIFEST_URL,
   sdcppAssetUrl,
@@ -203,6 +204,29 @@ describe('parseAudiocppManifest', () => {
 })
 
 describe('parseMlxManifest', () => {
+  it('resolves unordered releases by date and enforces the minimum even at a numeric version boundary', () => {
+    const baseline = { ...MLX, min_core_version: '0.0.0' }
+    const next = {
+      ...MLX,
+      min_core_version: '0.25.10',
+      tag_name: 'mlxvlm-macos-arm64-eeeeeee',
+      published_at: '2026-12-10T09:00:00Z',
+    }
+    const catalog = { schema_version: 1, releases: [next, baseline] }
+    expect(parseMlxManifest(catalog, '0.25.9').tag_name).toBe(baseline.tag_name)
+    expect(parseMlxManifest(catalog, '0.25.10')).toMatchObject({
+      tag_name: next.tag_name,
+      min_core_version: next.min_core_version,
+    })
+    expect(() => parseMlxManifest({ ...catalog, schema_version: 2 })).toThrow(/catalog/)
+    for (const floor of [null, '', '0.25', '99999999999.0.0', '0.25.10-beta']) {
+      expect(mlxCoreSupports(floor, '0.25.10')).toBe(false)
+      expect(() =>
+        parseMlxManifest({ schema_version: 1, releases: [{ ...next, min_core_version: floor }] })
+      ).toThrow(/no MLX release/)
+    }
+  })
+
   it('reads the manifest conf publishes', () => {
     expect(parseMlxManifest(MLX)).toEqual({
       upstream_repo: 'AtomicBot-ai/mlx-vlm',
@@ -804,10 +828,38 @@ describe('EngineManifestSource', () => {
     expect(proxies).toEqual([proxy])
   })
 
+  it('keeps the complete MLX catalog for other core versions without updating the legacy cache', async () => {
+    const releases = [
+      { ...MLX, min_core_version: '0.0.0' },
+      {
+        ...MLX,
+        min_core_version: '999.0.0',
+        tag_name: 'mlxvlm-macos-arm64-fffffff',
+        published_at: '2026-12-10T09:00:00Z',
+      },
+    ]
+    const catalog = { schema_version: 1, releases }
+    const root = data.layout.provider('mlx').root
+    await mkdir(root, { recursive: true })
+    await writeFile(join(root, 'mlx-manifest.cache.json'), 'legacy')
+    const { src } = source<MlxManifest>('mlx', () => json(catalog))
+    expect((await src.read()).manifest?.tag_name).toBe(MLX.tag_name)
+    const disk = JSON.parse(await readFile(join(root, 'mlx-releases.cache.json'), 'utf8'))
+    expect(disk.manifest).toEqual(catalog)
+    expect(parseMlxManifest(disk.manifest, '999.0.0').tag_name).toBe(releases[1]?.tag_name)
+    expect(await readFile(join(root, 'mlx-manifest.cache.json'), 'utf8')).toBe('legacy')
+  })
+
   it('answers from the disk cache without a network, naming the fetch error', async () => {
-    const cacheFile = join(data.layout.provider('mlx').root, 'mlx-manifest.cache.json')
+    const cacheFile = join(data.layout.provider('mlx').root, 'mlx-releases.cache.json')
     await mkdir(dirname(cacheFile), { recursive: true })
-    await writeFile(cacheFile, JSON.stringify({ fetched_at: 7, manifest: MLX }))
+    await writeFile(
+      cacheFile,
+      JSON.stringify({
+        fetched_at: 7,
+        manifest: { schema_version: 1, releases: [{ ...MLX, min_core_version: '0.0.0' }] },
+      })
+    )
     const { src, urls } = source<MlxManifest>('mlx', () => {
       throw new TypeError('fetch failed')
     })
@@ -855,6 +907,10 @@ describe('EngineManifestSource', () => {
     expect(local.urls).toEqual([])
     expect(result.manifest?.published_at).toBe('2026-10-02T00:00:00Z')
     expect(result.source).toBe('remote')
+    const canonical = source<MlxManifest>('mlx', () => json(MLX))
+    const unpublished = await canonical.src.read()
+    expect(unpublished.manifest).toBeNull()
+    expect(unpublished.error).toMatch(/missing releases/)
 
     const plain = source<SdcppManifest>('sd-cpp', () => json(SDCPP), {
       env: { ATOMIC_SDCPP_MANIFEST_URL: 'http://example.test/sdcpp.json' },

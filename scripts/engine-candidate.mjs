@@ -163,8 +163,15 @@ async function resolveReleaseCandidate({ config, kind, contract, repo, tag, conf
   const manifestFor = (t) => {
     if (repo !== CONF_REPO || !staging) return { path: null, manifest: undefined }
     // Staging names the candidate on its way to approval; the live manifest, a build already out.
-    const path = [staging, kind.liveManifest].find((p) => conf.docs?.[p]?.tag_name === t) ?? staging
-    return { path, manifest: conf.docs?.[path] ?? null }
+    for (const path of [staging, kind.liveManifest]) {
+      const doc = conf.docs?.[path]
+      const entry =
+        path === CONF_FILES.mlx && Array.isArray(doc?.releases)
+          ? doc.releases.find((r) => r?.tag_name === t)
+          : doc
+      if (entry?.tag_name === t) return { path, manifest: entry }
+    }
+    return { path: staging, manifest: conf.docs?.[staging] ?? null }
   }
   const completeness = (release) =>
     kind.completeness({

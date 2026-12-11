@@ -327,7 +327,11 @@ const audiocpp: EngineDescriptor<AudiocppManifest> = {
 }
 
 const mlx: EngineDescriptor<MlxManifest> = {
-  release: (manifest) => ({ tag: manifest.tag_name, published_at: manifest.published_at }),
+  release: (manifest) => ({
+    tag: manifest.tag_name,
+    published_at: manifest.published_at,
+    ...(manifest.min_core_version ? { min_core_version: manifest.min_core_version } : {}),
+  }),
   async hostChoice(ctx, manifest) {
     const choice = mlxHostChoice(sdcppHostOf(await ctx.hardware()), manifest)
     return { ...choice, ladder: choice.backend_id ? [choice.backend_id] : [] }

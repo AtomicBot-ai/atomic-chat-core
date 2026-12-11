@@ -214,18 +214,21 @@ describe.skipIf(!existsSync(BIN) || process.platform !== 'darwin' || process.arc
         }),
       })
       mirror.serve(`/AtomicBot-ai/mlx-vlm/releases/download/${tag}/mlx.tar.gz`, archive.body)
-      const manifest = join(folder, 'mlx-manifest.json')
-      await writeFile(
-        manifest,
-        JSON.stringify({
-          tag_name: tag,
-          upstream_repo: 'AtomicBot-ai/mlx-vlm',
-          published_at: '2026-10-02T00:00:00Z',
-          assets: [
-            { backend: 'macos-arm64', name: 'mlx.tar.gz', sha256: archive.sha256, size: archive.size },
-          ],
-        })
-      )
+      const manifest = join(folder, 'mlx-releases.json')
+      const compatible = {
+        min_core_version: '0.1.0',
+        tag_name: tag,
+        upstream_repo: 'AtomicBot-ai/mlx-vlm',
+        published_at: '2026-10-02T00:00:00Z',
+        assets: [{ backend: 'macos-arm64', name: 'mlx.tar.gz', sha256: archive.sha256, size: archive.size }],
+      }
+      const future = {
+        ...compatible,
+        tag_name: 'mlxvlm-macos-arm64-fffffff',
+        min_core_version: '999.0.0',
+        published_at: '2026-11-02T00:00:00Z',
+      }
+      await writeFile(manifest, JSON.stringify({ schema_version: 1, releases: [future, compatible] }))
       const model = join(folder, 'mlx', 'models', 'e2e-mlx')
       await mkdir(model, { recursive: true })
       await writeFile(join(model, 'model.safetensors'), 'weights')

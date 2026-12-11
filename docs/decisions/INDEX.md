@@ -11,6 +11,8 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-11** — [Select MLX builds by core version](2026-12-11-select-mlx-builds-by-core-version.md)
+
 - **2026-12-08** — [Distinguish rejected llama.cpp arguments from unclassified exits](2026-12-08-classify-llamacpp-exit-output.md)
 
 - **2026-12-04** — [Add Atomic Engine as a local GGUF provider](2026-12-04-add-atomic-engine.md)

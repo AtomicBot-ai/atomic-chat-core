@@ -3,7 +3,7 @@ import { parseStrataManifest, checkStrataImmutability } from './strata-manifest.
 import type { StrataManifest } from './strata-manifest.js'
 /**
  * The conf manifests the engine-builds module installs from: `backends/sdcpp-manifest.json`
- * (stable-diffusion.cpp, which the desktop used to read itself) and `backends/mlx-manifest.json`
+ * (stable-diffusion.cpp, which the desktop used to read itself) and `backends/mlx-releases.json`
  * (the mlx-vlm fork's `mlx-server`), openspec change `move-sdcpp-mlx-install-to-core` design D6;
  * `backends/foundry-local-manifest.json` (Microsoft Foundry Local releases), change
  * `add-foundry-local` design D2; `backends/litert-lm-manifest.json` (Google's LiteRT-LM wheels on PyPI),
@@ -58,7 +58,7 @@ export const SUPPORTED_GENIEX_ABI: readonly number[] = [1]
 export const SDCPP_MANIFEST_URL =
   'https://raw.githubusercontent.com/AtomicBot-ai/atomic-chat-conf/main/backends/sdcpp-manifest.json'
 export const MLX_MANIFEST_URL =
-  'https://raw.githubusercontent.com/AtomicBot-ai/atomic-chat-conf/main/backends/mlx-manifest.json'
+  'https://raw.githubusercontent.com/AtomicBot-ai/atomic-chat-conf/main/backends/mlx-releases.json'
 export const FOUNDRY_LOCAL_MANIFEST_URL =
   'https://raw.githubusercontent.com/AtomicBot-ai/atomic-chat-conf/main/backends/foundry-local-manifest.json'
 export const LITERT_LM_MANIFEST_URL =
@@ -123,6 +123,7 @@ export interface MlxAsset {
 }
 
 export interface MlxManifest {
+  min_core_version?: string
   upstream_repo: string
   tag_name: string
   /** `publishedAt` of the GitHub release: the only order MLX builds have. */
@@ -368,8 +369,37 @@ export function parseAudiocppManifest(data: unknown): AudiocppManifest {
   return parseGgmlReleaseManifest(data, AUDIOCPP_MANIFEST_SPEC)
 }
 
-/** `backends/mlx-manifest.json`, or throw why it is not one. */
-export function parseMlxManifest(data: unknown): MlxManifest {
+/** Validate before comparing: compareVersions treats out-of-range components as zero. */
+export function mlxCoreSupports(floor: unknown, coreVersion: string): floor is string {
+  return (
+    typeof floor === 'string' &&
+    SEMVER_RE.test(floor) &&
+    floor.split('.').every((part) => Number(part) <= 0xffffffff) &&
+    compareVersions(floor, coreVersion) <= 0
+  )
+}
+
+/** Resolve the newest compatible published build. Staging and file overrides can name a single build. */
+export function parseMlxManifest(data: unknown, coreVersion = CORE_VERSION): MlxManifest {
+  if (!isRecord(data) || (!('releases' in data) && !('schema_version' in data))) {
+    const single = parseMlxRelease(data)
+    if (single.min_core_version !== undefined && !mlxCoreSupports(single.min_core_version, coreVersion))
+      throw new Error('the MLX build requires a different core')
+    return single
+  }
+  if (data['schema_version'] !== 1 || !Array.isArray(data['releases']))
+    throw new Error('invalid MLX release catalog')
+  let selected: MlxManifest | undefined
+  for (const raw of data['releases']) {
+    if (!isRecord(raw) || !mlxCoreSupports(raw['min_core_version'], coreVersion)) continue
+    const release = parseMlxRelease(raw)
+    if (!selected || Date.parse(release.published_at) > Date.parse(selected.published_at)) selected = release
+  }
+  if (!selected) throw new Error(`no MLX release supports core ${coreVersion}`)
+  return selected
+}
+
+function parseMlxRelease(data: unknown): MlxManifest {
   if (!isRecord(data)) throw new Error('the MLX manifest is not an object')
   const tag = data['tag_name']
   if (typeof tag !== 'string' || !MLX_TAG_RE.test(tag))
@@ -382,7 +412,15 @@ export function parseMlxManifest(data: unknown): MlxManifest {
   if (!isDateTime(published))
     throw new Error(`the MLX manifest has no valid published_at (${JSON.stringify(published)})`)
   const assets = sanitizeAssets(data['assets']).map(({ companion: _companion, ...asset }) => asset)
-  return { upstream_repo: repo, tag_name: tag, published_at: published, assets }
+  const floor = data['min_core_version']
+  if (floor !== undefined && typeof floor !== 'string') throw new Error('invalid MLX min_core_version')
+  return {
+    upstream_repo: repo,
+    tag_name: tag,
+    published_at: published,
+    assets,
+    ...(floor === undefined ? {} : { min_core_version: floor }),
+  }
 }
 
 function parseFoundryLocalAsset(raw: unknown): FoundryLocalAsset | null {
@@ -668,8 +706,10 @@ export interface ManifestKind<T> {
   label: string
   url: string
   urlEnv: string
-  parse(data: unknown): T
+  parse(data: unknown, sourceUrl?: string): T
   cacheFile: string
+  /** Keep all releases so a different core can resolve its own pin offline. */
+  cacheSourceDocument?: boolean
   /** Pin the source URL and reject changes to an already published build identity. */
   immutableSource?: {
     url(value: string): string
@@ -705,8 +745,13 @@ export function manifestKinds(layout: DataLayout): {
       label: 'MLX manifest',
       url: MLX_MANIFEST_URL,
       urlEnv: 'ATOMIC_MLX_MANIFEST_URL',
-      parse: parseMlxManifest,
-      cacheFile: join(layout.provider('mlx').root, 'mlx-manifest.cache.json'),
+      parse(data, url) {
+        if (url === MLX_MANIFEST_URL && (!isRecord(data) || !Array.isArray(data['releases'])))
+          throw new Error('the MLX release catalog is missing releases')
+        return parseMlxManifest(data)
+      },
+      cacheFile: join(layout.provider('mlx').root, 'mlx-releases.cache.json'),
+      cacheSourceDocument: true,
     },
     'foundry-local': {
       label: 'Foundry Local manifest',
@@ -845,7 +890,7 @@ export class EngineManifestSource<T> {
     private readonly deps: EngineManifestSourceDeps
   ) {
     this.cachePath = kind.cacheFile
-    if (kind.immutableSource) {
+    if (kind.immutableSource || kind.cacheSourceDocument) {
       this.pinnedUrl = this.sourceUrl()
       if (this.pinnedUrl !== kind.url)
         this.cachePath += '.' + createHash('sha256').update(this.pinnedUrl).digest('hex')
@@ -886,8 +931,11 @@ export class EngineManifestSource<T> {
       const document: unknown = JSON.parse(
         await this.fetchText(this.kind.immutableSource?.url(url) ?? url, proxy)
       )
-      const manifest = this.kind.parse(document)
-      const accepted = { manifest, document: this.kind.immutableSource ? document : manifest }
+      const manifest = this.kind.parse(document, url)
+      const accepted = {
+        manifest,
+        document: this.kind.immutableSource || this.kind.cacheSourceDocument ? document : manifest,
+      }
       if (this.kind.immutableSource) {
         const previous = this.memory ?? (await this.readCache())
         if (previous) this.kind.immutableSource.check(previous, accepted)
@@ -934,7 +982,10 @@ export class EngineManifestSource<T> {
       return {
         fetchedAt: raw['fetched_at'],
         document: raw['manifest'],
-        manifest: (this.kind.parseCached ?? this.kind.parse)(raw['manifest']),
+        manifest: (this.kind.parseCached ?? this.kind.parse)(
+          raw['manifest'],
+          this.pinnedUrl ?? this.sourceUrl()
+        ),
       }
     } catch {
       return null

@@ -285,7 +285,8 @@ export function mlxCompleteness(input) {
 
 /** The upstream tag the conf manifest naming `tag` says the build is based on, among `docs`. */
 export function mlxManifestUpstreamTagFor(docs, tag) {
-  const doc = docs.find((d) => parseMlxPinManifest(d)?.tag_name === tag)
+  const entries = docs.flatMap((d) => (Array.isArray(d?.releases) ? d.releases : [d]))
+  const doc = entries.find((d) => parseMlxPinManifest(d)?.tag_name === tag)
   return doc ? mlxManifestUpstreamTag(doc) : null
 }
 

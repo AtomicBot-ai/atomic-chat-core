@@ -477,7 +477,7 @@ export function resolveAudiocppPins({ manifest, coreVersion }) {
 
 // --- MLX (mlx) -------------------------------------------------------------------------------------
 //
-// conf's `backends/mlx-manifest.json` names one build of `mlx-server` for every core, macOS on Apple
+// Each catalog entry names one build of `mlx-server` for compatible cores, macOS on Apple
 // Silicon only: `tag_name` (`mlxvlm-macos-arm64-<hex>`, the only form released cores accept), the
 // repository whose release holds the archive (`upstream_repo`: conf's mirror, or the mlx-vlm fork for
 // builds before it), `published_at` (the only order MLX builds have) and, optionally, `upstream_tag`
@@ -540,12 +540,29 @@ export function mlxManifestUpstreamTag(value) {
 }
 
 /**
- * The MLX pin from conf's `backends/mlx-manifest.json`: its `tag_name` on macOS arm64 when the
+ * The MLX pin from the newest compatible entry: its `tag_name` on macOS arm64 when the
  * manifest pins the archive with a sha256 and a size, from `repo` (the manifest's `upstream_repo`,
  * where the core downloads it). The same shape as `resolvePins`, plus `repo` and `upstream_tag`.
  */
 export function resolveMlxPins({ manifest, coreVersion }) {
-  const parsed = manifest === undefined ? null : parseMlxPinManifest(manifest)
+  const supports = (floor) =>
+    typeof floor === 'string' &&
+    /^\d+\.\d+\.\d+$/.test(floor) &&
+    floor.split('.').every((part) => parseU32(part) !== undefined) &&
+    compareVersions(floor, coreVersion) <= 0
+  let selected = manifest
+  if (isRecord(manifest) && ('releases' in manifest || 'schema_version' in manifest)) {
+    const compatible =
+      manifest.schema_version === 1 && Array.isArray(manifest.releases)
+        ? manifest.releases.filter((r) => supports(r?.min_core_version))
+        : []
+    selected = compatible.every((r) => parseMlxPinManifest(r))
+      ? compatible.sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))[0]
+      : null
+  } else if (manifest?.min_core_version !== undefined && !supports(manifest.min_core_version)) {
+    selected = null
+  }
+  const parsed = parseMlxPinManifest(selected)
   const pins = Object.fromEntries(
     MLX_PIN_PLATFORMS.map((p) => {
       const asset = parsed?.assets.find((a) => a.backend === p.backend)
@@ -561,6 +578,6 @@ export function resolveMlxPins({ manifest, coreVersion }) {
     list: { readable: parsed !== null, per_platform: parsed ? pins : null },
     legacy: { tag: null },
     repo: parsed?.upstream_repo ?? null,
-    upstream_tag: parsed ? mlxManifestUpstreamTag(manifest) : null,
+    upstream_tag: parsed ? mlxManifestUpstreamTag(selected) : null,
   }
 }
