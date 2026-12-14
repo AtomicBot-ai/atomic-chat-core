@@ -1,22 +1,34 @@
-# Qualify a local Maya model in Atomic Engine
+# Run DeepSeek V4.1 Flash 1214 with Atomic Engine
 
 Use an x86-64 Linux or Windows host with an NVIDIA driver compatible with the
 CUDA 13 archive. The archive must include both workers. Use a fresh data folder,
 a trusted local build, actual GGUF files and a loopback port. This does not publish
 a release, modify the desktop app or require a catalog update.
 
+Use [the two-worker build](https://github.com/AtomicBot-ai/atomic-engine/blob/45e0fafe25bfb38ef098a42b4a8f626101a999d2/tools/maya/README.md)
+from the `atomic-v0.1.66-r6` source revision or a compatible later archive.
+Linux validation covered [AD-MXFP4](https://huggingface.co/AtomicChat/DeepSeek-V4.1-Flash-1214-GGUF/tree/main/AD-MXFP4)
+and [GSQ-RCO IQ1_M and IQ2_XXS](https://huggingface.co/AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF).
+Choose one variant. IQ1_M has about 231.5 GB of shards and IQ2_XXS about 249 GB.
+The draft and projector together add about 9.5 GB. Windows qualification covered
+installation, CUDA libraries and image decoding without the model weights.
+
 ## Stage a build
 
 Keep all numbered shards together. Put optional DSpark, BF16 vision and external
 Engram GGUFs beside the first shard. On Linux, set the shell variables to absolute
 paths and choose a unique model ID. Use the architecture built into the archive
-for the test GPU. The example uses an RTX 5090.
+for the test GPU. The example uses an RTX 5090. Run the staging command from
+the Core repository with Bun installed. Set `CORE` to the compiled CLI, `ARCHIVE`
+to the local engine archive, `FIRST_SHARD` to the first numbered GGUF and
+`MODEL_REPO` to the source repository ID. The example also uses `PROJECTOR` and
+`DRAFTER` for the two companion GGUF paths. Omit their arguments for text only.
 
 ```sh
 export MODEL_ID=Lab/Flash-test
 export DATA="$PWD/maya-test"
 bun scripts/atomic-maya-local.ts --data "$DATA" --arch sm_120 \
-  --archive "$ARCHIVE" --model "$FIRST_SHARD" --id "$MODEL_ID" --repo Lab/Flash-GGUF \
+  --archive "$ARCHIVE" --model "$FIRST_SHARD" --id "$MODEL_ID" --repo "$MODEL_REPO" \
   --mmproj "$PROJECTOR" --dspark "$DRAFTER"
 export ATOMIC_ENGINE_MANIFEST_URL="file://$DATA/atomic-engine.json"
 "$CORE" serve "$MODEL_ID" --provider atomic-engine --ctx-size 8192 \
@@ -26,6 +38,22 @@ export ATOMIC_ENGINE_MANIFEST_URL="file://$DATA/atomic-engine.json"
 On Windows use the same arguments with the ZIP archive, `atomic-chat-core.exe` and
 the `file:///` URL printed by the helper. In PowerShell, assign that URL to
 `$env:ATOMIC_ENGINE_MANIFEST_URL` before starting the owner.
+
+## Send a first request
+
+In the same shell, check the selected model ID and send a short request.
+
+```sh
+curl -fsS http://127.0.0.1:8080/v1/models
+curl -fsS http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d "{\"model\":\"$MODEL_ID\",\"messages\":[{\"role\":\"user\",\"content\":\"What is 2+2?\"}],\"reasoning_effort\":\"none\",\"max_tokens\":16}"
+```
+
+Look for the assistant's answer under `choices[0].message.content`. Stop this
+owner with `"$CORE" shutdown --data-folder "$DATA"` when finished.
+
+## How staging works
 
 The helper writes a development release in a new directory, stages and probes the
 archive through the installer, and registers the model by absolute path. It reads
