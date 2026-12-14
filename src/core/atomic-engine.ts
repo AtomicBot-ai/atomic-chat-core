@@ -1,3 +1,4 @@
+import { mayaLaunchOptions, parseMayaSettings } from '../settings/index.js'
 import { stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { freemem } from 'node:os'
@@ -228,6 +229,9 @@ export function wireAtomicEngine(o: Options) {
       for (const key of ['dspark', 'vision'])
         if (settings[key] !== undefined && typeof settings[key] !== 'boolean')
           throw new AtomicCoreError('INVALID_ARGUMENT', 'Expected a boolean for ' + key + '.')
+      const requested = parseMayaSettings(opts.overrides ?? {}, true)
+      if (!settings.dspark && (requested.dspark_conf !== undefined || requested.dspark_vram !== undefined))
+        throw new AtomicCoreError('INVALID_ARGUMENT', 'DSpark tuning requires DSpark to be enabled.')
       const model = await describe(
         v,
         await registry.get(modelId),
@@ -257,10 +261,13 @@ export function wireAtomicEngine(o: Options) {
       if (settings.vision === true && !model.inputs?.mmproj)
         return incompatible('A pinned DeepSeek projector is required.')
       const maya = model.inputs
+      let launchEnv = o.env
       let args: string[]
       let exe = join(build.dir, v.executable)
       let worker: MayaWorker | undefined
       if (maya) {
+        const tuning = mayaLaunchOptions(parseMayaSettings(settings), settings.dspark === true)
+        launchEnv = { ...o.env, ...tuning.env }
         exe = join(build.dir, v.maya_executable!)
         if (settings.dspark !== true) delete maya.dspark
         if (settings.vision === false) delete maya.mmproj
@@ -300,8 +307,11 @@ export function wireAtomicEngine(o: Options) {
           worker.dspark ? 'on' : 'none',
           '--vision',
           worker.vision ? 'on' : 'off',
+          ...tuning.args,
         ]
       } else {
+        if (Object.keys(requested).length)
+          throw new AtomicCoreError('INVALID_ARGUMENT', 'Maya tuning requires a DeepSeek model.')
         const draftArgs =
           settings.mtp !== false && model.capabilities.mtp ? v.mtp_args : (v.mtp_off_args ?? [])
         args = ['--serve', ...v.args, ...draftArgs].map((arg) =>
@@ -313,7 +323,7 @@ export function wireAtomicEngine(o: Options) {
         args,
         context,
         o.platform,
-        o.env,
+        launchEnv,
         device.ordinal,
         ...(worker ? ([worker] as const) : ([] as const))
       )

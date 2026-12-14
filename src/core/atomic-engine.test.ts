@@ -75,6 +75,34 @@ it('keeps an unpublished engine visible on supported hardware and refuses an uni
   }
 })
 
+it('isolates Qwen from persisted Maya options and rejects explicit Maya overrides', async () => {
+  const native = vi.fn(() => {
+    throw new Error('captured Qwen launch')
+  })
+  const { data, runtime } = await setup(
+    { native, settings: () => ({ ssd_cache: 'auto', disk_skip_w: '0.3', dspark_vram: '64' }) },
+    true
+  )
+  try {
+    await data.writeModel(id, {}, { ggufBytes: gguf })
+    await expect(runtime.load(id, { overrides: { ssd_cache: 'auto' } })).rejects.toThrow('Maya tuning')
+    await expect(runtime.load(id, { overrides: { dspark_conf: 0.3 } })).rejects.toThrow('requires DSpark')
+    expect(native).not.toHaveBeenCalled()
+    await expect(runtime.load(id)).rejects.toThrow('captured Qwen launch')
+    expect(native).toHaveBeenCalledWith(
+      expect.any(String),
+      ['--serve', '--model', expect.any(String), '--max-context', '8192', ...(variant.mtp_args ?? [])],
+      8192,
+      'darwin',
+      {},
+      undefined
+    )
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})
+
 it.each([
   {
     mtp: undefined,
@@ -308,6 +336,8 @@ it.skipIf(process.platform === 'win32')(
 grep -q "file 1 .*Shared.gguf" tensors.txt || exit 1
 test "$3" = --pack-info && exit 0
 test "$3" = --serve || exit 1
+case "$*" in *"--ssd-cache auto"*) ;; *) exit 1;; esac
+test "$MAYA_DS4_STORE_PRELOAD" = 0 || exit 1
 echo INFO engine_kind=ds4 dspark=0
 echo READY 8192 stop
 while read -r line;do
@@ -319,7 +349,7 @@ done
 `,
         { mode: 0o755 }
       )
-      const s = await runtime.load(name)
+      const s = await runtime.load(name, { overrides: { ssd_cache: 'auto', ssd_preload: 'off' } })
       const result = await fetch('http://127.0.0.1:' + s.port + '/v1/chat/completions', {
         method: 'POST',
         headers: { authorization: 'Bearer ' + s.api_key },

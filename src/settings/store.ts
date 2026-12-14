@@ -1,3 +1,4 @@
+import { parseMayaSettings } from './maya-settings.js'
 import { parseSplashSettings } from './splash-settings.js'
 /**
  * `<data>/atomic-core/settings.json` — the core's replacement for the app's `localStorage[<extension>]`
@@ -443,6 +444,7 @@ export class SettingsStore {
     assertProvider(provider)
     const canonical = canonicalizeSettingValues(provider, patch)
     if (provider === 'strata') parseStrataSettings(canonical)
+    if (provider === 'atomic-engine') parseMayaSettings(canonical)
     if (provider === 'splash') parseSplashSettings(canonical)
     return this.mutate(options, (doc) =>
       applyPatch(doc.providers[provider], canonical, (key, value) => ({ scope: provider, key, value }))
@@ -506,6 +508,7 @@ export class SettingsStore {
     assertProvider(provider)
     const canonicalLegacy = canonicalizeSettingValues(provider, legacyValues)
     if (provider === 'strata') parseStrataSettings(canonicalLegacy)
+    if (provider === 'atomic-engine') parseMayaSettings(canonicalLegacy)
     if (provider === 'splash') parseSplashSettings(canonicalLegacy)
     const hash = legacyHash(canonicalLegacy)
     let outcome: ImportOutcome = { status: 'unchanged', applied: [], conflicts: [] }

@@ -55,6 +55,17 @@ Serve compatibility options:
   --mmproj <path>        Vision projector path
   --dspark               Enable the pinned DeepSeek drafter (atomic-engine)
   --vision               Require a pinned DeepSeek projector (atomic-engine)
+  --ssd-cache <auto|off|GB>   Maya RAM cache for experts read from SSD
+  --ssd-policy <lru|lfu>      Maya cache eviction policy
+  --ssd-preload <on|off>      Preload the Maya cache at startup
+  --cpu-threads <n>           Maya CPU thread limit (0 = auto)
+  --prefill-chunk <n>         Maya prompt chunk size in tokens
+  --dspark-vram <n[,n...]>   VRAM expert cap per DSpark block
+  --dspark-conf <0..1>       Minimum DSpark draft confidence
+  --disk-skip-w <0..1>       Maya experimental disk expert skipping (lossy)
+  --disk-skip-auto <on|off>  Limit disk skipping to cold starts (lossy)
+  --ram-skip-w <0..1>        Maya experimental non-VRAM expert skipping (lossy)
+  --experts <n>              Maya experimental top-N routed experts (lossy)
   --embedding            Start in embedding mode
   --timeout <seconds>    Readiness timeout (default: 120)
   --n-gpu-layers <n>     GPU layers (-1 = all; default: -1)

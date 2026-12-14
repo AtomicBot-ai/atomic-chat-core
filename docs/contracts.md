@@ -452,7 +452,12 @@ path still needs the declared size and hash. Maya requires `mtp: false`.
 Maya check rows add `runtime` and `capabilities.dspark`. Vision and DSpark describe
 locally present companions of the expected size. Loading verifies digests. Boolean
 load overrides `dspark` (default off) and `vision` (default use an available projector)
-allow requiring a feature or disabling it. Unload before changing options. Images
+allow requiring a feature or disabling it. Optional Maya settings and load overrides
+are `ssd_cache`, `ssd_policy`, `ssd_preload`, `cpu_threads`, `prefill_chunk`, `dspark_vram`,
+`dspark_conf` and the experimental lossy `disk_skip_w`, `disk_skip_auto`, `ram_skip_w`,
+`experts`. A blank saved field defers to the worker. Per-load values take precedence.
+The Qwen worker ignores saved Maya tuning and rejects explicit Maya overrides.
+Unload before changing options. Images
 use inline PNG or JPEG data URLs in chat completions. No new public routes.
 
 Core stages disposable derived files under

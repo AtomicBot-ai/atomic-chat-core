@@ -78,7 +78,44 @@ startup and prompt time separately. After a warm-up, use a long response and
 divide `1000 * generated` by `decode_ms` in the verbose owner log. Record actual
 token counts and DSpark acceptance. Disk cache state can change across launches.
 
-For an optional comparison on hosts with limited RAM, set `MAYA_DS4_STORE_GB=auto`
-in the owner's environment before starting it. This selects Maya's `--ssd-cache auto`
-mode, which preloads complete experts into RAM. It can substantially increase
-startup time. Unset the variable and restart the owner to restore OS caching.
+## Maya tuning
+
+Set these options on `serve`, in the Atomic Engine provider settings, or in load
+overrides. Use underscores for setting keys, for example `ssd_cache` for
+`--ssd-cache`. Values are strings. Numeric load overrides also work. Clear a
+saved field with an empty string. Unload the session before changing options.
+An explicit option wins over the saved value. Qwen ignores saved Maya fields
+and rejects Maya flags passed to a new load.
+
+```sh
+"$CORE" serve "$MODEL_ID" --provider atomic-engine --ctx-size 8192 \
+  --dspark --vision --ssd-cache auto --ssd-policy lru --ssd-preload off \
+  --timeout 1800 --data-folder "$DATA"
+```
+
+| Serve option | Behavior |
+| --- | --- |
+| `--ssd-cache auto\|off\|GB` | Cache whole experts in RAM. Auto sizes the cache from available RAM. A decimal number sets the budget in GB. Off restores OS caching. |
+| `--ssd-policy lru\|lfu` | Evict the least recently or least frequently used experts. |
+| `--ssd-preload on\|off` | Preload the cache at startup or fill it on demand. Preloading can add minutes on a slow SSD. |
+| `--cpu-threads N` | Limit CPU workers. Zero enables automatic sizing. |
+| `--prefill-chunk N` | Prompt tokens per chunk. Zero disables chunked prefill. |
+| `--dspark-vram N` | Limit VRAM experts per draft block. Accepts one count or a comma-separated list. Maya validates counts against the draft. |
+| `--dspark-conf F` | Minimum draft confidence from 0 to 1. |
+
+Explicit DSpark tuning needs an enabled drafter. Saved draft options stay inactive
+when DSpark is off. Blank settings leave the native defaults and inherited environment
+unchanged. No options enable the expert store or lossy skipping by default.
+
+### Experimental options that can change answers
+
+| Serve option | Behavior |
+| --- | --- |
+| `--disk-skip-w F` | Skip low-weight experts missing from RAM during decode. |
+| `--disk-skip-auto on\|off` | With a positive disk threshold, stop disk skipping after warm-up. |
+| `--ram-skip-w F` | Skip low-weight experts outside VRAM even when present in RAM. |
+| `--experts N` | Limit routing to the top N experts per token. This can change prompt processing as well as decode. |
+
+Both skip thresholds are fractions from 0 to 1. Zero disables that threshold.
+Clear the expert limit to restore normal routing. Measure task accuracy separately
+before adopting any of these settings.

@@ -61,6 +61,20 @@ class FakeFs implements SettingsFs {
 
 const NOW = Date.UTC(2026, 8, 15, 12, 0, 0)
 
+it('validates Maya tuning on import and update and allows clearing it', async () => {
+  const { store } = await openFresh()
+  await expect(store.update('atomic-engine', { ssd_policy: 'invalid' })).rejects.toMatchObject({
+    code: 'INVALID_ARGUMENT',
+  })
+  await expect(store.importProvider('atomic-engine', { experts: 0 })).rejects.toMatchObject({
+    code: 'INVALID_ARGUMENT',
+  })
+  await store.update('atomic-engine', { ssd_cache: 'auto', dspark_conf: 0.45 })
+  expect(store.get('atomic-engine')).toMatchObject({ ssd_cache: 'auto', dspark_conf: '0.45' })
+  await store.update('atomic-engine', { ssd_cache: '' })
+  expect(store.get('atomic-engine').ssd_cache).toBe('')
+})
+
 it('validates Splash settings before importing or writing them', async () => {
   const { store } = await openFresh()
   await expect(store.importProvider('splash', { parallel_requests: 9 })).rejects.toMatchObject({
