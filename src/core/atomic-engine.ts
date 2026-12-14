@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { freemem } from 'node:os'
 import { contextLengthExceededError } from '../server/public/index.js'
 import { AtomicCoreError } from '../contracts/index.js'
@@ -8,10 +8,17 @@ import type { DataLayout } from '../config/index.js'
 import { atomicDevice, type AtomicFilePin, type AtomicVariant, type Build } from '../engine-builds/index.js'
 import { ModelRegistry, ggufShardSetPaths } from '../models/index.js'
 import type { ModelEntry } from '../models/index.js'
-import { type EmitFn, type GpuClaimHook } from '../runtime/shared/index.js'
+import { nativeLibraryEnv, type EmitFn, type GpuClaimHook } from '../runtime/shared/index.js'
 import { StrataRuntime, type StrataHostFacts } from '../runtime/strata/index.js'
 import { planContextWindow } from '../runtime/llamacpp/index.js'
-import { AtomicProcess, QwenTokenizer, exposeAtomicEngine } from '../runtime/atomic-engine/index.js'
+import {
+  AtomicProcess,
+  QwenTokenizer,
+  exposeAtomicEngine,
+  prepareMayaPack,
+  type MayaInputs,
+  type MayaWorker,
+} from '../runtime/atomic-engine/index.js'
 
 interface Options {
   native?: (...args: ConstructorParameters<typeof AtomicProcess>) => AtomicProcess
@@ -24,17 +31,20 @@ interface Options {
   claimGpu: GpuClaimHook
   emit: EmitFn
   trustedHosts: string[]
+  log?: (level: 'info' | 'warn', message: string) => void
 }
 const incompatible = (message: string): never => {
   throw new AtomicCoreError('MODEL_INCOMPATIBLE', message)
 }
 function quantFor(v: AtomicVariant, entry: ModelEntry) {
-  return v.quants.find(
-    (q) =>
-      q.model_id === entry.id ||
-      (!entry.id.includes('/') && q.model_id.endsWith('/' + entry.id)) ||
-      (entry.yml.model_sha256 && q.weights[0]?.sha256 === entry.yml.model_sha256)
-  )
+  // Different expert quantizations can share a tokenizer-only first shard.
+  const exact = v.quants.find((q) => q.model_id === entry.id)
+  if (exact) return exact
+  const byName = entry.id.includes('/') ? [] : v.quants.filter((q) => q.model_id.endsWith('/' + entry.id))
+  if (byName.length === 1) return byName[0]
+  if (!entry.yml.model_sha256) return
+  const byDigest = v.quants.filter((q) => q.weights[0]?.sha256 === entry.yml.model_sha256)
+  return byDigest.length === 1 ? byDigest[0] : undefined
 }
 
 function contextPlan(
@@ -42,6 +52,19 @@ function contextPlan(
   quant: AtomicVariant['quants'][number],
   mtp: boolean
 ) {
+  if (quant.runtime === 'maya-ds4') {
+    // Most experts and Engram are file-backed. The worker validates larger explicit windows.
+    const recommendedCtx = Math.min(
+      quant.context_length,
+      device.memoryBytes >= 24 * 2 ** 30 && freemem() >= 8 * 2 ** 30 ? 8192 : 4096
+    )
+    return {
+      recommendedCtx,
+      maxCtx: quant.context_length,
+      trainedCtx: quant.context_length,
+      basis: 'gpu' as const,
+    }
+  }
   // Qwen4's FP16 trunk uses 30 KiB per token, the embedded draft adds 3 KiB.
   // The prompt selection buffer can add one float per four tokens for each of 2048 rows.
   const kvBytesPerToken = (mtp ? 33 : 30) * 1024
@@ -60,14 +83,21 @@ function contextPlan(
 export function wireAtomicEngine(o: Options) {
   const registry = new ModelRegistry(o.layout, 'atomic-engine')
   const verified = new Map<string, string>()
-  async function checkFile(path: string, pins: AtomicFilePin[], verify: boolean, signal?: AbortSignal) {
+  async function checkFile(
+    path: string,
+    pins: AtomicFilePin[],
+    verify: boolean,
+    signal?: AbortSignal,
+    large = false
+  ) {
     const s = await stat(path, { bigint: true }).catch(() => undefined)
     if (!s?.isFile()) return false
     const candidates = pins.filter((p) => BigInt(p.size) === s.size)
     if (!candidates.length || !verify) return candidates.length > 0
     const key = [s.dev, s.ino, s.ctimeNs, s.mtimeNs, s.size].join(':')
     if (!candidates.some((p) => verified.get(path) === key + ':' + p.sha256)) {
-      const digest = await sha256File(path, signal)
+      // Avoid millions of small reads on a cold DeepSeek load.
+      const digest = await sha256File(path, signal, large ? 4 * 1024 * 1024 : undefined)
       if (!candidates.some((p) => p.sha256 === digest)) return false
       verified.set(path, key + ':' + digest)
     }
@@ -79,27 +109,70 @@ export function wireAtomicEngine(o: Options) {
     device: StrataHostFacts['devices'][number],
     mtp: boolean,
     verify = false,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options: Record<string, unknown> = {}
   ) {
     const q = quantFor(v, entry)
     if (!q || entry.yml.embedding) return
-    const { modelPath } = registry.resolvePaths(entry.yml)
+    const { modelPath, mmprojPath } = registry.resolvePaths(entry.yml)
     const shards = ggufShardSetPaths(modelPath)
+    const maya = q.runtime === 'maya-ds4'
+    const inputs: MayaInputs = { weights: shards, engram: [] }
+    if (maya) {
+      if (!v.maya_executable) return
+      const dir = dirname(modelPath)
+      for (const pin of q.engram ?? []) {
+        const path = join(dir, pin.name)
+        if (!(await checkFile(path, [pin], verify, signal, true))) return
+        inputs.engram.push(path)
+      }
+      // A shared Engram can replace the trailing shard(s) omitted by some quantizers.
+      if (inputs.engram.length && shards.length === q.weights.length + inputs.engram.length)
+        shards.splice(q.weights.length)
+      const projector = q.projectors?.[0],
+        draft = q.dspark?.[0]
+      if (projector) {
+        const path = mmprojPath ?? join(dir, projector.name)
+        if (await checkFile(path, [projector], false)) {
+          if (verify && options.vision !== false && !(await checkFile(path, [projector], true, signal, true)))
+            return incompatible('Maya projector checksum mismatch.')
+          inputs.mmproj = path
+        }
+      }
+      if (draft) {
+        const path = join(dir, draft.name)
+        if (await checkFile(path, [draft], false)) {
+          if (verify && options.dspark === true && !(await checkFile(path, [draft], true, signal, true)))
+            return incompatible('DSpark checksum mismatch.')
+          inputs.dspark = path
+        }
+      }
+    }
     if (shards.length !== q.weights.length) return
-    for (const [i, path] of shards.entries())
-      if (!(await checkFile(path, [q.weights[i]!], verify, signal))) return
+    if (verify && maya) {
+      if (options.dspark === true && !inputs.dspark)
+        return incompatible('Missing or incompatible DSpark GGUF.')
+      if (options.vision === true && !inputs.mmproj)
+        return incompatible('Missing or incompatible DeepSeek projector.')
+    }
+    for (const [i, path] of shards.entries()) {
+      if (verify && maya) o.log?.('info', 'Checking Maya GGUF ' + (i + 1) + '/' + shards.length)
+      if (!(await checkFile(path, [q.weights[i]!], verify, signal, maya))) return
+    }
     return {
+      ...(maya ? { runtime: q.runtime, inputs } : {}),
       id: entry.id,
       name: entry.yml.name,
       path: shards[0]!,
-      sizeBytes: q.weights.reduce((sum, p) => sum + p.size, 0),
+      sizeBytes: [...q.weights, ...(q.engram ?? [])].reduce((sum, p) => sum + p.size, 0),
       contextLength: q.context_length,
       contextPlan: contextPlan(device, q, mtp && q.mtp),
       capabilities: {
         chat: true as const,
         tools: q.tools,
         reasoning: q.reasoning,
-        vision: false,
+        vision: !!inputs.mmproj,
+        ...(maya ? { dspark: !!inputs.dspark } : {}),
         structured_output: false,
         mtp: q.mtp,
       },
@@ -131,8 +204,9 @@ export function wireAtomicEngine(o: Options) {
       models: rows
         .filter((m) => m !== undefined)
         .map((model) => {
+          const { inputs: _, ...visible } = model
           const activeContextLength = runtime.routePolicy(model.id)?.contextLength
-          return activeContextLength ? { ...model, activeContextLength } : model
+          return activeContextLength ? { ...visible, activeContextLength } : visible
         }),
     }
   }
@@ -146,18 +220,22 @@ export function wireAtomicEngine(o: Options) {
       if (!build || !v)
         throw new AtomicCoreError(
           'BINARY_NOT_FOUND',
-          'Install a compatible Atomic Engine release before loading Qwen4.'
+          'Install a compatible Atomic Engine release before loading the model.'
         )
       const device = atomicDevice(v, await o.facts())
       if (!device) return incompatible('The installed Atomic Engine build does not support this device.')
       const settings = { ...o.settings(), ...opts.overrides }
+      for (const key of ['dspark', 'vision'])
+        if (settings[key] !== undefined && typeof settings[key] !== 'boolean')
+          throw new AtomicCoreError('INVALID_ARGUMENT', 'Expected a boolean for ' + key + '.')
       const model = await describe(
         v,
         await registry.get(modelId),
         device,
         settings.mtp !== false,
         true,
-        signal
+        signal,
+        settings
       )
       if (!model) return incompatible('The GGUF files do not match a supported Atomic Engine quantization.')
       const configured = Number(settings.context_length ?? 0)
@@ -174,19 +252,72 @@ export function wireAtomicEngine(o: Options) {
         throw new AtomicCoreError('INVALID_ARGUMENT', 'Invalid Atomic Engine context or timeout.')
       if (opts.overrides?.mtp === true && !model.capabilities.mtp)
         return incompatible('This quantization does not support MTP on the selected build.')
-      const draftArgs = settings.mtp !== false && model.capabilities.mtp ? v.mtp_args : (v.mtp_off_args ?? [])
-      const args = ['--serve', ...v.args, ...draftArgs].map((arg) =>
-        arg === '{weights}' ? model.path : arg === '{context}' ? String(context) : arg
-      )
+      if (settings.dspark === true && !model.inputs?.dspark)
+        return incompatible('A pinned DSpark GGUF is required.')
+      if (settings.vision === true && !model.inputs?.mmproj)
+        return incompatible('A pinned DeepSeek projector is required.')
+      const maya = model.inputs
+      let args: string[]
+      let exe = join(build.dir, v.executable)
+      let worker: MayaWorker | undefined
+      if (maya) {
+        exe = join(build.dir, v.maya_executable!)
+        if (settings.dspark !== true) delete maya.dspark
+        if (settings.vision === false) delete maya.mmproj
+        model.capabilities.vision = !!maya.mmproj
+        const root = join(o.layout.provider('atomic-engine').cacheDir!, 'maya-ds4')
+        const cwd = await prepareMayaPack(maya, root, exe, v.engine.sha256, o.platform, o.env, signal).catch(
+          (cause: unknown) => {
+            signal.throwIfAborted()
+            throw new AtomicCoreError(
+              'MODEL_LOAD_FAILED',
+              'Maya pack preparation failed.',
+              cause instanceof Error ? cause.message : String(cause),
+              { cause }
+            )
+          }
+        )
+        worker = {
+          exe,
+          cwd,
+          dspark: !!maya.dspark,
+          vision: !!maya.mmproj,
+          env: await nativeLibraryEnv(exe, o.platform, o.env),
+          log: (message: string) => o.log?.('info', message),
+        }
+        args = [
+          '--pack',
+          '.',
+          '--serve',
+          '--eos',
+          '1',
+          '--profile-readonly',
+          '--mmap-experts',
+          'on',
+          '--max-context',
+          String(context),
+          '--dspark',
+          worker.dspark ? 'on' : 'none',
+          '--vision',
+          worker.vision ? 'on' : 'off',
+        ]
+      } else {
+        const draftArgs =
+          settings.mtp !== false && model.capabilities.mtp ? v.mtp_args : (v.mtp_off_args ?? [])
+        args = ['--serve', ...v.args, ...draftArgs].map((arg) =>
+          arg === '{weights}' ? model.path : arg === '{context}' ? String(context) : arg
+        )
+      }
       const native = (o.native ?? ((...args) => new AtomicProcess(...args)))(
-        join(build.dir, v.executable),
+        exe,
         args,
         context,
         o.platform,
         o.env,
-        device.ordinal
+        device.ordinal,
+        ...(worker ? ([worker] as const) : ([] as const))
       )
-      const tokenizer = await QwenTokenizer.load(model.path)
+      const tokenizer = await QwenTokenizer.load(model.path, !!maya)
       return {
         build: build.dir,
         gpuId: device.id,
@@ -204,7 +335,7 @@ export function wireAtomicEngine(o: Options) {
           mapError: contextLengthExceededError,
         },
         expose: () =>
-          exposeAtomicEngine(native, tokenizer, modelId, context, model.capabilities, o.trustedHosts),
+          exposeAtomicEngine(native, tokenizer, modelId, context, model.capabilities, o.trustedHosts, worker),
       }
     },
   })

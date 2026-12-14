@@ -38,6 +38,8 @@ export async function serveCommand(argv: string[], io: CliIo): Promise<number> {
       'bin': { type: 'string' },
       'model-path': { type: 'string' },
       'mmproj': { type: 'string' },
+      'dspark': { type: 'boolean' },
+      'vision': { type: 'boolean' },
       'embedding': { type: 'boolean' },
       'timeout': { type: 'string' },
       'ctx-size': { type: 'string' },
@@ -60,6 +62,8 @@ export async function serveCommand(argv: string[], io: CliIo): Promise<number> {
   const layout = layoutFor(values, io)
   await printFirstRunNotice(io, layout.core.telemetry)
   const provider = serveProvider(values.provider)
+  if (provider !== 'atomic-engine' && (values.dspark !== undefined || values.vision !== undefined))
+    throw new AtomicCoreError('INVALID_ARGUMENT', '--dspark and --vision require Atomic Engine.')
   if (provider === 'mlx' || provider === 'foundation-models')
     return serveSidecar(provider, values, positionals, layout, io)
   if (
@@ -153,7 +157,13 @@ export async function serveCommand(argv: string[], io: CliIo): Promise<number> {
         ...(logPath ? { logPath } : {}),
         verbose,
         overrides:
-          provider === 'atomic-engine' ? (values['ctx-size'] ? { context_length: ctxSize } : {}) : overrides,
+          provider === 'atomic-engine'
+            ? {
+                ...(values['ctx-size'] ? { context_length: ctxSize } : {}),
+                ...(values.dspark ? { dspark: true } : {}),
+                ...(values.vision ? { vision: true } : {}),
+              }
+            : overrides,
       })
       if (provider === 'atomic-engine') {
         const selection = await client.serverSelection()

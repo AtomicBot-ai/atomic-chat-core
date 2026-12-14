@@ -262,7 +262,11 @@ export class StrataRuntime implements LocalRuntime {
             return session
           }
           if (status.state !== 'ready' && status.state !== 'starting')
-            throw new AtomicCoreError('MODEL_LOAD_FAILED', `${this.name} stopped before the model was ready.`)
+            throw new AtomicCoreError(
+              'MODEL_LOAD_FAILED',
+              `${this.name} stopped before the model was ready.`,
+              this.options.provider === 'atomic-engine' ? status.error : undefined
+            )
           await sleep(this.options.pollMs ?? 350, undefined, { signal: startup })
         }
         startup.throwIfAborted()

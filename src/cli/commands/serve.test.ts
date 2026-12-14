@@ -188,6 +188,10 @@ describe('serve attach options', () => {
 
 describe('serve --provider atomic-engine', () => {
   it('refuses flags that bypass a qualified engine or GGUF', async () => {
+    await expect(serveCommand(['--provider', 'mlx', '--dspark', ...folder()], io())).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+      message: expect.stringContaining('Atomic Engine'),
+    })
     await expect(
       serveCommand(['--provider', 'atomic-engine', 'qwen', '--bin', '/tmp/unqualified', ...folder()], io())
     ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
@@ -213,15 +217,16 @@ describe('serve --provider atomic-engine', () => {
       { model: 'other', provider: 'llamacpp-upstream' },
       { model, provider: 'llamacpp' },
     ])
-    for (const args of [[], ['--ctx-size', '4096']]) {
+    for (const { args, overrides } of [
+      { args: [], overrides: {} },
+      { args: ['--ctx-size', '4096'], overrides: { context_length: 4096 } },
+      { args: ['--dspark', '--vision'], overrides: { dspark: true, vision: true } },
+    ]) {
       await serveCommand(
         ['--provider', 'atomic-engine', model, '--port', '0', '--json', ...args, ...folder()],
         io()
       )
-      expect(load).toHaveBeenLastCalledWith(
-        model,
-        expect.objectContaining({ overrides: args.length ? { context_length: 4096 } : {} })
-      )
+      expect(load).toHaveBeenLastCalledWith(model, expect.objectContaining({ overrides }))
     }
     expect((await client.serverSelection()).models).toEqual(
       expect.arrayContaining([

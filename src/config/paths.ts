@@ -291,6 +291,7 @@ export function dataLayout(root: string): DataLayout {
         case 'atomic-engine':
         case 'atomic-prism':
           return {
+            ...(id === 'atomic-engine' ? { cacheDir: join(providerRoot, 'cache') } : {}),
             root: providerRoot,
             backendsDir: join(providerRoot, 'backends'),
             tmpDir: join(providerRoot, 'tmp'),

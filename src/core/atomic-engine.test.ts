@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
+import { gguf as mayaGguf, shard, tokens as mayaTokens } from '../../test/fixtures/atomic-engine/maya.js'
 import { resolve } from 'node:path'
 import { AtomicProcess } from '../runtime/atomic-engine/index.js'
 import { gguf } from '../../test/fixtures/atomic-engine/tokenizer.js'
@@ -230,3 +232,111 @@ it('streams tool calls from native stdio through an authenticated session and un
     await data.cleanup()
   }
 })
+
+it.skipIf(process.platform === 'win32')(
+  'routes a pinned Maya quant through its own worker, checks companions and streams',
+  async () => {
+    const name = 'Local/DeepSeek'
+    const pin = (b: Buffer) => ({ size: b.length, sha256: createHash('sha256').update(b).digest('hex') })
+    const cuda = {
+      ...variant,
+      target: 'linux-x86_64-cuda13',
+      minimum_driver: '580.65',
+      gpu_architectures: ['sm_120'],
+      maya_executable: 'maya-ds4',
+      quants: [
+        { ...variant.quants[0]!, model_id: 'Lab/Another', weights: [pin(shard), pin(shard)] },
+        {
+          ...variant.quants[0]!,
+          model_id: name,
+          runtime: 'maya-ds4' as const,
+          mtp: false,
+          weights: [pin(shard)],
+          engram: [{ name: 'Shared.gguf', ...pin(mayaGguf) }],
+        },
+      ],
+    }
+    const { data, runtime, check } = await setup({
+      platform: 'linux',
+      facts: async () => ({
+        os: 'linux',
+        arch: 'x64',
+        glibcVersion: '2.40',
+        ramBytes: 64e9,
+        devices: [
+          {
+            id: 'gpu0',
+            unified: false,
+            vendor: 'nvidia',
+            ordinal: 0,
+            architecture: 'sm_120',
+            driverVersion: '595.91',
+            memoryBytes: 32e9,
+          },
+        ],
+      }),
+      build: async () => ({
+        dir: data.root,
+        tag: release.tag,
+        backend_id: cuda.target,
+        origin: 'downloaded',
+        installed_at_ms: 0,
+        published_at: null,
+        atomicVariant: cuda,
+      }),
+    })
+    try {
+      const dir = await data.writeModel(
+        name,
+        {
+          model_path: 'llamacpp/models/' + name + '/model-00001-of-00002.gguf',
+          model_sha256: pin(shard).sha256,
+        },
+        { ggufBytes: shard }
+      )
+      await data.writeModel('Other/Unlisted', { model_sha256: pin(shard).sha256 }, { ggufBytes: shard })
+      expect((await check({})).models).toEqual([])
+      await writeFile(resolve(dir, 'Shared.gguf'), mayaGguf)
+      expect((await check({})).models).toMatchObject([
+        { id: name, runtime: 'maya-ds4', capabilities: { vision: false, dspark: false, mtp: false } },
+      ])
+      await expect(runtime.load(name, { overrides: { dspark: true } })).rejects.toThrow('DSpark')
+      await expect(runtime.load(name, { overrides: { vision: true } })).rejects.toThrow('projector')
+      await writeFile(
+        resolve(data.root, cuda.maya_executable),
+        `#!/bin/sh
+grep -q "file 1 .*Shared.gguf" tensors.txt || exit 1
+test "$3" = --pack-info && exit 0
+test "$3" = --serve || exit 1
+echo INFO engine_kind=ds4 dspark=0
+echo READY 8192 stop
+while read -r line;do
+case "$line" in
+ GEN*) echo T ${mayaTokens.indexOf('4')}; echo DONE 1 5 1 1 stop;;
+ QUIT) exit 0;;
+esac
+done
+`,
+        { mode: 0o755 }
+      )
+      const s = await runtime.load(name)
+      const result = await fetch('http://127.0.0.1:' + s.port + '/v1/chat/completions', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + s.api_key },
+        body: JSON.stringify({
+          model: name,
+          stream: true,
+          reasoning_effort: 'none',
+          messages: [{ role: 'user', content: '4' }],
+        }),
+      })
+      const text = await result.text()
+      expect(text).toContain('"content":"4"')
+      expect(text).toContain('data: [DONE]')
+      expect(await runtime.unload(name)).toMatchObject({ success: true })
+    } finally {
+      await runtime.shutdown()
+      await data.cleanup()
+    }
+  }
+)

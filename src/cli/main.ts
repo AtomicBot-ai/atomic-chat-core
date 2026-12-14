@@ -53,6 +53,8 @@ Serve compatibility options:
   --bin <path>           Use this llama-server (or sidecar server) executable
   --port <port>          Public OpenAI API port (default: 6767; 0 = random)
   --mmproj <path>        Vision projector path
+  --dspark               Enable the pinned DeepSeek drafter (atomic-engine)
+  --vision               Require a pinned DeepSeek projector (atomic-engine)
   --embedding            Start in embedding mode
   --timeout <seconds>    Readiness timeout (default: 120)
   --n-gpu-layers <n>     GPU layers (-1 = all; default: -1)

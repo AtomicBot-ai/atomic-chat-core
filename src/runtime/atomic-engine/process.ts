@@ -6,6 +6,7 @@ import type { StrataControlStatus } from '../strata/index.js'
 import { nativeLibraryEnv } from '../shared/index.js'
 import type { SamplingRequest } from '../shared/index.js'
 
+import type { MayaWorker } from './maya-image.js'
 interface Generation {
   count: number
   prompt: number
@@ -20,13 +21,16 @@ export class AtomicProcess {
   private active: Generation | undefined
   private closed: Promise<void> = Promise.resolve()
   private readyError = ''
+  private readonly info = new Map<string, string>()
+  private stderrTail = ''
   constructor(
     private readonly exe: string,
     private readonly args: string[],
     private readonly context: number,
     private readonly platform: NodeJS.Platform,
     private readonly env: NodeJS.ProcessEnv,
-    private readonly ordinal?: number
+    private readonly ordinal?: number,
+    private readonly maya?: MayaWorker
   ) {}
 
   async start(_timeoutMs: number, signal?: AbortSignal) {
@@ -37,7 +41,7 @@ export class AtomicProcess {
       env.CUDA_VISIBLE_DEVICES = String(this.ordinal)
     }
     const child = spawn(this.exe, this.args, {
-      cwd: dirname(this.exe),
+      cwd: this.maya?.cwd ?? dirname(this.exe),
       env,
       windowsHide: true,
       stdio: 'pipe',
@@ -45,6 +49,8 @@ export class AtomicProcess {
     this.child = child
     this.closed = new Promise((resolve) =>
       child.once('close', () => {
+        if (this.state === 'starting' && this.maya)
+          this.readyError ||= this.stderrTail.trim() || 'Maya exited during startup.'
         this.state = 'stopped'
         this.reject(new Error('Atomic Engine exited.'))
         resolve()
@@ -52,13 +58,18 @@ export class AtomicProcess {
     )
     const broken = (error: Error) => {
       this.state = 'failed'
+      if (this.maya) this.readyError = error.message
       this.reject(error)
       child.kill('SIGKILL')
     }
     child.on('error', broken)
     child.stdin.on('error', broken)
     child.stdout.on('error', broken)
-    child.stderr.resume()
+    if (this.maya)
+      child.stderr.on('data', (b: Buffer) => {
+        this.stderrTail = (this.stderrTail + b.toString()).slice(-1024)
+      })
+    else child.stderr.resume()
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
     lines.on('line', (line) => {
       try {
@@ -83,7 +94,30 @@ export class AtomicProcess {
   }
   private line(line: string) {
     const [frame, arg, prompt, , , reason] = line.split(' ')
+    if (this.maya && (frame === 'INFO' || frame === 'DP')) {
+      for (const field of line.split(' ').slice(1)) {
+        const [key, value] = field.split('=')
+        if (key && value) this.info.set(key, value)
+      }
+      if (frame === 'DP') {
+        this.maya.log?.(
+          'DSpark offered=' +
+            Number(this.info.get('ds_offered') ?? 0) +
+            ' kept=' +
+            Number(this.info.get('ds_kept') ?? 0)
+        )
+      }
+      return
+    }
     if (frame === 'READY' && this.state === 'starting') {
+      if (
+        this.maya &&
+        (this.info.get('engine_kind') !== 'ds4' ||
+          (this.maya.dspark && this.info.get('dspark') !== '1') ||
+          (this.maya.vision &&
+            (this.info.get('vision') !== 'ds4' || this.info.get('image_token') !== '129264')))
+      )
+        throw new Error('Maya did not activate all requested features.')
       if (!/^\d+$/.test(arg ?? '') || Number(arg) < this.context)
         throw new Error('Atomic Engine reported a smaller context than requested.')
       this.state = 'ready'
@@ -104,6 +138,17 @@ export class AtomicProcess {
       if (Number(arg) !== current.count || Number(prompt) !== current.prompt || !reason)
         throw new Error('Invalid Atomic Engine completion.')
       this.active = undefined
+      if (this.maya)
+        this.maya.log?.(
+          'Maya generated=' +
+            arg +
+            ' prompt=' +
+            prompt +
+            ' prompt_ms=' +
+            line.split(' ')[3] +
+            ' decode_ms=' +
+            line.split(' ')[4]
+        )
       if (!['stop', 'length', 'cancel', 'context', 'context_length'].includes(reason))
         current.fail(new Error('Atomic Engine ended generation: ' + reason))
       else current.done({ count: current.count, reason })
@@ -114,7 +159,8 @@ export class AtomicProcess {
     max: number,
     sampler: SamplingRequest,
     signal: AbortSignal,
-    token: (id: number) => void
+    token: (id: number) => void,
+    pictureFile?: string
   ) {
     signal.throwIfAborted()
     const child = this.child
@@ -133,7 +179,15 @@ export class AtomicProcess {
     signal.addEventListener('abort', stop, { once: true })
     return new Promise<{ count: number; reason: string }>((done, fail) => {
       this.active = { prompt: ids.length, count: 0, token, done, fail }
-      child.stdin.write(['GEN', max, ...args, ids.join(',')].join(' ') + '\n')
+      child.stdin.write(
+        [
+          pictureFile ? 'GENI' : 'GEN',
+          max,
+          ...args,
+          ...(pictureFile ? [pictureFile] : []),
+          ids.join(','),
+        ].join(' ') + '\n'
+      )
     }).finally(() => signal.removeEventListener('abort', stop))
   }
   async stop() {
