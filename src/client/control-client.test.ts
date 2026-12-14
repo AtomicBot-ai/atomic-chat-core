@@ -1241,3 +1241,19 @@ it('encodes Splash preparation and maintenance IDs and sends the complete replac
     [`${root}/maintenance/a%2Fb/stage`, 'POST', stage],
   ])
 })
+
+it('allows long Atomic Engine file checks without changing the model load body', async () => {
+  const calls: RequestInit[] = []
+  const control = new CoreClient({
+    baseUrl: 'http://127.0.0.1:1234',
+    token: 'test',
+    fetch: async (_url, init) => {
+      calls.push(init!)
+      return Response.json({ session: {}, created: true })
+    },
+  })
+  for (const provider of ['atomic-engine', 'llamacpp-upstream'])
+    await control.loadModel(provider, 'Lab/Test', { timeoutSecs: 1800 })
+  expect(calls[0]).toMatchObject({ timeout: false, body: '{"timeoutSecs":1800}' })
+  expect(calls[1]).not.toHaveProperty('timeout')
+})

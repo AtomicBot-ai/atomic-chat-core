@@ -24,6 +24,7 @@ describe('sha256File', () => {
   it('hashes a file and aborts on signal', async () => {
     const p = await tmpFile()
     expect(await sha256File(p)).toBe(digest)
+    expect(await sha256File(p, undefined, 4096)).toBe(digest)
     const ac = new AbortController()
     ac.abort()
     await expect(sha256File(p, ac.signal)).rejects.toThrow(VALIDATION_CANCELLED_MESSAGE)

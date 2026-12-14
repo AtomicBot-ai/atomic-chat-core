@@ -1,5 +1,6 @@
 /** `serve <model>` — load a model through the owner and expose it on the public API. */
 
+import { mayaSettingKeys, parseMayaSettings } from '../../settings/index.js'
 import { parseArgs } from 'node:util'
 import { basename, extname, join } from 'node:path'
 import { AtomicCoreError } from '../../contracts/index.js'
@@ -38,6 +39,19 @@ export async function serveCommand(argv: string[], io: CliIo): Promise<number> {
       'bin': { type: 'string' },
       'model-path': { type: 'string' },
       'mmproj': { type: 'string' },
+      'dspark': { type: 'boolean' },
+      'vision': { type: 'boolean' },
+      'ssd-cache': { type: 'string' },
+      'ssd-policy': { type: 'string' },
+      'ssd-preload': { type: 'string' },
+      'cpu-threads': { type: 'string' },
+      'prefill-chunk': { type: 'string' },
+      'dspark-vram': { type: 'string' },
+      'dspark-conf': { type: 'string' },
+      'disk-skip-w': { type: 'string' },
+      'disk-skip-auto': { type: 'string' },
+      'ram-skip-w': { type: 'string' },
+      'experts': { type: 'string' },
       'embedding': { type: 'boolean' },
       'timeout': { type: 'string' },
       'ctx-size': { type: 'string' },
@@ -60,6 +74,17 @@ export async function serveCommand(argv: string[], io: CliIo): Promise<number> {
   const layout = layoutFor(values, io)
   await printFirstRunNotice(io, layout.core.telemetry)
   const provider = serveProvider(values.provider)
+  const mayaOptions = parseMayaSettings(
+    Object.fromEntries(
+      mayaSettingKeys.map((key) => [key, values[key.replaceAll('_', '-') as keyof typeof values]])
+    ),
+    true
+  )
+  if (
+    provider !== 'atomic-engine' &&
+    (values.dspark !== undefined || values.vision !== undefined || Object.keys(mayaOptions).length)
+  )
+    throw new AtomicCoreError('INVALID_ARGUMENT', 'DeepSeek flags require Atomic Engine.')
   if (provider === 'mlx' || provider === 'foundation-models')
     return serveSidecar(provider, values, positionals, layout, io)
   if (
@@ -153,7 +178,14 @@ export async function serveCommand(argv: string[], io: CliIo): Promise<number> {
         ...(logPath ? { logPath } : {}),
         verbose,
         overrides:
-          provider === 'atomic-engine' ? (values['ctx-size'] ? { context_length: ctxSize } : {}) : overrides,
+          provider === 'atomic-engine'
+            ? {
+                ...(values['ctx-size'] ? { context_length: ctxSize } : {}),
+                ...(values.dspark ? { dspark: true } : {}),
+                ...(values.vision ? { vision: true } : {}),
+                ...mayaOptions,
+              }
+            : overrides,
       })
       if (provider === 'atomic-engine') {
         const selection = await client.serverSelection()

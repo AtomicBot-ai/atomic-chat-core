@@ -29,7 +29,14 @@ export interface AtomicFilePin {
 interface Archive extends AtomicFilePin {
   name: string
 }
+export interface AtomicCompanion extends AtomicFilePin {
+  name: string
+}
 export interface AtomicQuant {
+  runtime?: 'maya-ds4'
+  dspark?: AtomicCompanion[]
+  projectors?: AtomicCompanion[]
+  engram?: AtomicCompanion[]
   model_repo: string
   model_id: string
   weights: AtomicFilePin[]
@@ -43,6 +50,7 @@ export interface AtomicVariant {
   target: string
   engine: Archive
   executable: string
+  maya_executable?: string
   minimum_driver?: string
   gpu_architectures: string[]
   quants: AtomicQuant[]
@@ -73,14 +81,29 @@ function pin(v: unknown): v is AtomicFilePin {
 function archive(v: unknown): v is Archive {
   return record(v) && filePath(v.name) && !v.name.includes('/') && pin(v)
 }
-function validQuant(q: unknown) {
+function companions(value: unknown, limit: number) {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.length <= limit &&
+      value.every((p) => archive(p) && p.name.toLowerCase().endsWith('.gguf')))
+  )
+}
+function validQuant(q: unknown, maya: boolean) {
   return (
     record(q) &&
     typeof q.model_id === 'string' &&
     modelId.test(q.model_id) &&
     typeof q.model_repo === 'string' &&
     modelId.test(q.model_repo) &&
-    !['projectors', 'structured_output'].some((k) => k in q) &&
+    !('structured_output' in q) &&
+    (q.runtime === 'maya-ds4'
+      ? maya &&
+        q.mtp === false &&
+        companions(q.dspark, 1) &&
+        companions(q.projectors, 1) &&
+        companions(q.engram, 32)
+      : !['runtime', 'dspark', 'projectors', 'engram'].some((k) => k in q)) &&
     Array.isArray(q.weights) &&
     q.weights.length > 0 &&
     q.weights.every(pin) &&
@@ -104,7 +127,13 @@ function argv(v: unknown): v is string[] {
     )
   )
 }
-function validVariant(v: unknown) {
+function validVariant(v: unknown, adapter: number) {
+  const maya =
+    record(v) &&
+    adapter === 3 &&
+    typeof v.target === 'string' &&
+    v.target.endsWith('-cuda13') &&
+    v.maya_executable === (v.target.startsWith('windows-') ? 'maya-ds4.exe' : 'maya-ds4')
   return (
     record(v) &&
     targets.includes(String(v.target)) &&
@@ -120,7 +149,10 @@ function validVariant(v: unknown) {
     (v.target === targets[0] || version(v.minimum_driver)) &&
     Array.isArray(v.quants) &&
     v.quants.length &&
-    v.quants.every(validQuant) &&
+    (maya
+      ? /\.(zip|tar\.gz)$/.test(v.engine.name) && v.executable !== v.maya_executable
+      : !('maya_executable' in v)) &&
+    v.quants.every((q) => validQuant(q, maya)) &&
     new Set(v.quants.map((q) => q.model_id)).size === v.quants.length &&
     argv(v.args) &&
     v.args.includes('{weights}') &&
@@ -148,20 +180,20 @@ export function parseAtomicManifest(raw: unknown): AtomicManifest {
     )
       throw new Error('Invalid Atomic Engine release.')
     tags.add(r.tag)
-    if (r.adapter_version !== 2) continue
+    if (r.adapter_version !== 2 && r.adapter_version !== 3) continue
     if (typeof r.minimum_core_version !== 'string' || !/^\d+\.\d+\.\d+$/.test(r.minimum_core_version))
       throw new Error('Invalid minimum Atomic Engine core version.')
     if (compareVersion(r.minimum_core_version, CORE_VERSION) > 0) continue
     if (
       !Array.isArray(r.variants) ||
       !r.variants.length ||
-      !r.variants.every(validVariant) ||
+      !r.variants.every((v) => validVariant(v, Number(r.adapter_version))) ||
       new Set(r.variants.map((v) => v.target)).size !== r.variants.length
     )
       throw new Error('Invalid Atomic Engine variant.')
     releases.push({
       tag: r.tag,
-      adapter_version: 2,
+      adapter_version: r.adapter_version,
       minimum_core_version: r.minimum_core_version,
       variants: r.variants,
     })
@@ -248,24 +280,31 @@ export const atomicEngineDescriptor: EngineDescriptor<AtomicManifest> = {
   async probe(dir, ctx, id, selected, signal) {
     const v = selected?.atomicRelease?.variants.find((v) => v.target === id)
     if (!v) throw new Error('Missing Atomic Engine variant.')
-    const actual = await realpath(join(dir, v.executable))
-    if (relative(await realpath(dir), actual).startsWith('..') || !(await lstat(actual)).isFile())
-      throw new Error('Invalid Atomic Engine executable.')
-    await access(actual, constants.X_OK)
-    const probeEnvironment = await nativeLibraryEnv(actual, ctx.platform, ctx.env)
-    const help = await run(actual, ['--help'], {
-      cwd: dirname(join(dir, v.executable)),
-      timeout: 30000,
-      signal,
-      windowsHide: true,
-      env: probeEnvironment,
-    }).catch((error: NodeJS.ErrnoException & { stderr?: string }) => {
-      // The native CLI prints usage to stderr and exits with status 2 for --help.
-      if (Number(error.code) === 2) return { stdout: '', stderr: error.stderr ?? '' }
-      throw error
-    })
-    if (!/--serve\b/.test(help.stdout + help.stderr))
-      throw new Error('Atomic Engine does not advertise --serve.')
+    for (const executable of [v.executable, ...(v.maya_executable ? [v.maya_executable] : [])]) {
+      const actual = await realpath(join(dir, executable))
+      if (relative(await realpath(dir), actual).startsWith('..') || !(await lstat(actual)).isFile())
+        throw new Error('Invalid Atomic Engine executable.')
+      await access(actual, constants.X_OK)
+      const probeEnvironment = await nativeLibraryEnv(actual, ctx.platform, ctx.env)
+      const help = await run(actual, ['--help'], {
+        cwd: dirname(join(dir, executable)),
+        timeout: 30000,
+        signal,
+        windowsHide: true,
+        env: probeEnvironment,
+      }).catch((error: NodeJS.ErrnoException & { stderr?: string }) => {
+        // The native CLI prints usage to stderr and exits with status 2 for --help.
+        if (Number(error.code) === 2) return { stdout: '', stderr: error.stderr ?? '' }
+        throw error
+      })
+      if (!/--serve\b/.test(help.stdout + help.stderr))
+        throw new Error('Atomic Engine does not advertise --serve.')
+      if (
+        executable === v.maya_executable &&
+        !['--dspark', '--pack-info', '--vision'].every((flag) => (help.stdout + help.stderr).includes(flag))
+      )
+        throw new Error('Incompatible maya-ds4 worker.')
+    }
   },
   async record(dir, info) {
     await writeFile(

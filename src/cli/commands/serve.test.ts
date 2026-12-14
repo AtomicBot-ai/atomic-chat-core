@@ -187,7 +187,20 @@ describe('serve attach options', () => {
 })
 
 describe('serve --provider atomic-engine', () => {
+  it('rejects Maya cache flags on other providers and malformed sizes', async () => {
+    for (const [provider, value] of [
+      ['mlx', 'auto'],
+      ['atomic-engine', '-2'],
+    ] as const)
+      await expect(
+        serveCommand(['--provider', provider, '--ssd-cache=' + value, ...folder()], io())
+      ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+  })
   it('refuses flags that bypass a qualified engine or GGUF', async () => {
+    await expect(serveCommand(['--provider', 'mlx', '--dspark', ...folder()], io())).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+      message: expect.stringContaining('Atomic Engine'),
+    })
     await expect(
       serveCommand(['--provider', 'atomic-engine', 'qwen', '--bin', '/tmp/unqualified', ...folder()], io())
     ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
@@ -213,15 +226,20 @@ describe('serve --provider atomic-engine', () => {
       { model: 'other', provider: 'llamacpp-upstream' },
       { model, provider: 'llamacpp' },
     ])
-    for (const args of [[], ['--ctx-size', '4096']]) {
+    for (const { args, overrides } of [
+      { args: [], overrides: {} },
+      { args: ['--ctx-size', '4096'], overrides: { context_length: 4096 } },
+      { args: ['--dspark', '--vision'], overrides: { dspark: true, vision: true } },
+      {
+        args: ['--ssd-cache', 'auto', '--ssd-preload', 'off', '--disk-skip-w', '0.1', '--cpu-threads', '8'],
+        overrides: { ssd_cache: 'auto', ssd_preload: 'off', disk_skip_w: '0.1', cpu_threads: '8' },
+      },
+    ]) {
       await serveCommand(
         ['--provider', 'atomic-engine', model, '--port', '0', '--json', ...args, ...folder()],
         io()
       )
-      expect(load).toHaveBeenLastCalledWith(
-        model,
-        expect.objectContaining({ overrides: args.length ? { context_length: 4096 } : {} })
-      )
+      expect(load).toHaveBeenLastCalledWith(model, expect.objectContaining({ overrides }))
     }
     expect((await client.serverSelection()).models).toEqual(
       expect.arrayContaining([

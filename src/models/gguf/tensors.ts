@@ -35,6 +35,13 @@ export interface GgufTensorTypeSummary {
   bitsPerWeight: number | null
 }
 
+export interface GgufTensorInfo {
+  name: string
+  type: number
+  dimensions: number[]
+  offset: number
+}
+
 export interface GgufTensorSummary {
   version: number
   hasDsparkHead?: true
@@ -159,7 +166,7 @@ class Cursor {
  */
 export function readGgufTensorSummary(
   bytes: Uint8Array,
-  options: { fileSize?: number } = {}
+  options: { fileSize?: number; tensors?: GgufTensorInfo[] } = {}
 ): GgufTensorSummary {
   const c = new Cursor(bytes)
   if (c.u8() !== 0x47 || c.u8() !== 0x47 || c.u8() !== 0x55 || c.u8() !== 0x46) {
@@ -195,13 +202,17 @@ export function readGgufTensorSummary(
     const dims = c.u32()
     if (dims < 1 || dims > MAX_GGUF_TENSOR_DIMS)
       throw new GgufParseError(`Tensor ${i} has ${dims} dimensions`)
+    const dimensions = options.tensors ? ([] as number[]) : undefined
     let elements = 1
     for (let d = 0; d < dims; d++) {
-      elements *= c.u64(Number.MAX_SAFE_INTEGER, 'Tensor dimension')
+      const dim = c.u64(Number.MAX_SAFE_INTEGER, 'Tensor dimension')
+      dimensions?.push(dim)
+      elements *= dim
       if (!Number.isSafeInteger(elements)) throw new GgufParseError(`Tensor ${i} has too many elements`)
     }
     const type = c.u32()
     const offset = c.u64(Number.MAX_SAFE_INTEGER, 'Tensor offset')
+    if (dimensions) options.tensors?.push({ name, dimensions, type, offset })
     infos.push({ type, elements, offset })
   }
   const dataOffset = Math.ceil(c.pos / alignment) * alignment

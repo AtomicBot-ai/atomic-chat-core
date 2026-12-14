@@ -147,3 +147,35 @@ it('allows a second qualified GGUF model from the manifest', () => {
       ?.variants[0]?.quants
   ).toContainEqual(quant)
 })
+
+it.each(['linux', 'windows'])('accepts only pinned v3 Maya quants in a dual CUDA 13 archive on %s', (os) => {
+  const companion = { ...variant.quants[0]!.weights[0]!, name: 'side.gguf' }
+  const quant = {
+    ...variant.quants[0]!,
+    model_id: 'Lab/Flash',
+    runtime: 'maya-ds4',
+    mtp: false,
+    dspark: [companion],
+    projectors: [companion],
+  }
+  const cuda = {
+    ...variant,
+    target: os + '-x86_64-cuda13',
+    executable: os === 'linux' ? 'strata-poly' : 'strata-poly.exe',
+    maya_executable: os === 'linux' ? 'maya-ds4' : 'maya-ds4.exe',
+    minimum_driver: '580.65',
+    gpu_architectures: ['sm_120'],
+    quants: [...variant.quants, quant],
+  }
+  const parse = (change: object = {}, adapter_version = 3) =>
+    parseAtomicManifest({
+      schema_version: 1,
+      releases: [{ ...release, adapter_version, variants: [{ ...cuda, ...change }] }],
+    })
+  expect(parse().releases[0]?.variants[0]?.quants).toEqual(cuda.quants)
+  expect(() => parse({}, 2)).toThrow()
+  expect(() => parse({ target: os + '-x86_64-cuda12' })).toThrow()
+  expect(() => parse({ maya_executable: '../worker' })).toThrow()
+  expect(() => parse({ quants: [{ ...quant, dspark: [{ ...companion, name: '../draft.gguf' }] }] })).toThrow()
+  expect(() => parse({ quants: [{ ...quant, projectors: [{ ...companion, sha256: 'bad' }] }] })).toThrow()
+})

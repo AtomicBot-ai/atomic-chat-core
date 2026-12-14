@@ -660,6 +660,10 @@ export class CoreClient {
     body: Record<string, unknown> = {}
   ): Promise<{ session: SessionInfo; created: boolean }> {
     return this.call<{ session: SessionInfo; created: boolean }>(`/models/${provider}/${modelId}/load`, {
+      // The compiled CLI's fetch has a five-minute idle limit. A cold GGUF checksum
+      // scan can take longer. Leave readiness and explicit cancellation to the owner.
+      // Standard fetch implementations ignore this optional transport setting.
+      ...(provider === 'atomic-engine' ? { timeout: false } : {}),
       method: 'POST',
       body: JSON.stringify(body),
     })

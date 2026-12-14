@@ -15,3 +15,4 @@ export * from './embedding.js'
 export * from './strata-settings.js'
 
 export * from './splash-settings.js'
+export * from './maya-settings.js'

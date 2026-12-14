@@ -290,7 +290,8 @@ export class GeniexReplyParser {
     private readonly stops: readonly string[],
     private readonly toolsRequested: boolean,
     private readonly newCallId: () => string = () => `call_${Math.random().toString(36).slice(2, 14)}`,
-    private readonly parseCall: typeof callsOf = callsOf
+    private readonly parseCall: typeof callsOf = callsOf,
+    private readonly markers?: { open: string; close: string }
   ) {}
 
   /** One token; the deltas it makes. */
@@ -318,10 +319,10 @@ export class GeniexReplyParser {
           .sort((a, b) => a[0] - b[0])[0]
         const openers = {
           think: THINK_OPEN,
-          call: CALL_OPEN,
-          fence: this.toolsRequested ? FENCE : null,
+          call: this.markers?.open ?? CALL_OPEN,
+          fence: this.toolsRequested && !this.markers ? FENCE : null,
           gthink: GEMMA_THINK_OPEN,
-          gcall: GEMMA_CALL_OPEN,
+          gcall: this.markers ? null : GEMMA_CALL_OPEN,
         } as const
         type Kind = keyof typeof openers
         const marks = (Object.keys(openers) as Kind[])
@@ -351,7 +352,7 @@ export class GeniexReplyParser {
           ? 0
           : partialSuffix(this.held, [
               THINK_OPEN,
-              CALL_OPEN,
+              this.markers?.open ?? CALL_OPEN,
               GEMMA_THINK_OPEN,
               GEMMA_CALL_OPEN,
               ...(this.toolsRequested ? [FENCE] : []),
@@ -379,7 +380,7 @@ export class GeniexReplyParser {
       }
       if (this.state === 'call' || this.state === 'gcall') {
         const gemma = this.state === 'gcall'
-        const closers: readonly string[] = gemma ? GEMMA_CALL_CLOSES : [CALL_CLOSE]
+        const closers: readonly string[] = gemma ? GEMMA_CALL_CLOSES : [this.markers?.close ?? CALL_CLOSE]
         const found = closers
           .map((closer) => [this.held.indexOf(closer), closer] as const)
           .filter(([at]) => at >= 0)
@@ -388,9 +389,13 @@ export class GeniexReplyParser {
           const body = found ? this.held.slice(0, found[0]) : this.held
           this.held = found ? this.held.slice(found[0] + found[1].length) : ''
           this.state = 'text'
-          const calls = gemma ? gemmaCallsOf(body) : this.parseCall(body)
+          const calls = gemma ? gemmaCallsOf(body) : this.markers && !found ? null : this.parseCall(body)
           if (calls) deltas.push(this.record(calls))
-          else this.emitText(`${gemma ? GEMMA_CALL_OPEN : CALL_OPEN}${body}${found ? found[1] : ''}`, deltas)
+          else
+            this.emitText(
+              `${gemma ? GEMMA_CALL_OPEN : (this.markers?.open ?? CALL_OPEN)}${body}${found ? found[1] : ''}`,
+              deltas
+            )
           progress = found !== undefined
           continue
         }

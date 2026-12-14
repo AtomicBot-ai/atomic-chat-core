@@ -195,6 +195,14 @@ On physical Radeon 860M / gfx1152 under Arch, the compiled atc embedding this co
 
 ### Atomic Engine
 
+**DeepSeek V4.1 via Maya — Partial.** Linux development builds on RTX 5090
+served 1214 AD-MXFP4 and GSQ-RCO IQ1_M and IQ2_XXS through the compiled Core.
+The [live cases](../test/live/atomic-maya.mjs) cover greedy output, streamed
+reasoning, a tool call with a second turn and PNG input. Windows testing covered
+installation, worker startup checks, CUDA libraries and PNG/JPEG decoding without
+model weights. Windows generation and desktop integration remain unverified.
+See [local setup and tuning](atomic-maya.md).
+
 The qualified-release installer and session gateway have fixture coverage for a
 failed update, shared GGUF digest checks, provider-specific routing, streaming
 tool calls, cancellation and native process shutdown. See

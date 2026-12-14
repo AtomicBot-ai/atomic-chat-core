@@ -22,10 +22,10 @@ export interface VerifyDeps {
 }
 
 /** Streaming SHA-256 (lowercase hex), abortable between chunks. */
-export function sha256File(path: string, signal?: AbortSignal): Promise<string> {
+export function sha256File(path: string, signal?: AbortSignal, highWaterMark?: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256')
-    const stream = createReadStream(path)
+    const stream = createReadStream(path, highWaterMark ? { highWaterMark } : undefined)
     const onAbort = () => {
       stream.destroy()
       reject(new Error(VALIDATION_CANCELLED_MESSAGE))

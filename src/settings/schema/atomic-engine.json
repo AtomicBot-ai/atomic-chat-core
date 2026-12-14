@@ -31,5 +31,146 @@
     "controllerProps": {
       "value": true
     }
+  },
+  {
+    "key": "ssd_cache",
+    "title": "Maya SSD expert cache",
+    "description": "RAM for whole experts read from SSD. Use auto, off or a size in GB. Leave blank for the worker default.",
+    "controllerType": "input",
+    "controllerProps": {
+      "value": ""
+    }
+  },
+  {
+    "key": "ssd_policy",
+    "title": "Maya Cache eviction",
+    "description": "Choose the least recently or least frequently used experts for eviction. Leave blank for the worker default.",
+    "controllerType": "dropdown",
+    "controllerProps": {
+      "value": "",
+      "options": [
+        {
+          "name": "Default",
+          "value": ""
+        },
+        {
+          "name": "LRU",
+          "value": "lru"
+        },
+        {
+          "name": "LFU",
+          "value": "lfu"
+        }
+      ]
+    }
+  },
+  {
+    "key": "ssd_preload",
+    "title": "Maya Preload expert cache",
+    "description": "Preload common experts at startup or fill the cache on demand. Leave blank for the worker default.",
+    "controllerType": "dropdown",
+    "controllerProps": {
+      "value": "",
+      "options": [
+        {
+          "name": "Default",
+          "value": ""
+        },
+        {
+          "name": "ON",
+          "value": "on"
+        },
+        {
+          "name": "OFF",
+          "value": "off"
+        }
+      ]
+    }
+  },
+  {
+    "key": "cpu_threads",
+    "title": "Maya CPU threads",
+    "description": "Thread limit for experts on the CPU. Zero selects automatic sizing. Leave blank for the worker default.",
+    "controllerType": "input",
+    "controllerProps": {
+      "value": ""
+    }
+  },
+  {
+    "key": "prefill_chunk",
+    "title": "Maya Prefill chunk",
+    "description": "Tokens per prompt chunk. Zero disables chunked prefill. Leave blank for the worker default.",
+    "controllerType": "input",
+    "controllerProps": {
+      "value": ""
+    }
+  },
+  {
+    "key": "dspark_vram",
+    "title": "Maya DSpark VRAM experts",
+    "description": "Maximum experts in GPU memory per DSpark block. Use one count or comma-separated counts. Leave blank for the worker default.",
+    "controllerType": "input",
+    "controllerProps": {
+      "value": ""
+    }
+  },
+  {
+    "key": "dspark_conf",
+    "title": "Maya DSpark confidence",
+    "description": "Minimum draft confidence from 0 to 1. Leave blank for the worker default.",
+    "controllerType": "input",
+    "controllerProps": {
+      "value": ""
+    }
+  },
+  {
+    "key": "disk_skip_w",
+    "title": "Maya Disk skip threshold (lossy)",
+    "description": "Experimental. Skip low-weight experts missing from RAM. Use 0 to 1. Zero disables skipping. Leave blank for the worker default.",
+    "controllerType": "input",
+    "controllerProps": {
+      "value": ""
+    }
+  },
+  {
+    "key": "disk_skip_auto",
+    "title": "Maya Cold-start skipping (lossy)",
+    "description": "Experimental. Stop disk skipping once the model warms up. Requires a disk skip threshold. Leave blank for the worker default.",
+    "controllerType": "dropdown",
+    "controllerProps": {
+      "value": "",
+      "options": [
+        {
+          "name": "Default",
+          "value": ""
+        },
+        {
+          "name": "ON",
+          "value": "on"
+        },
+        {
+          "name": "OFF",
+          "value": "off"
+        }
+      ]
+    }
+  },
+  {
+    "key": "ram_skip_w",
+    "title": "Maya RAM skip threshold (lossy)",
+    "description": "Experimental. Skip low-weight experts outside VRAM. Use 0 to 1. Zero disables skipping. Leave blank for the worker default.",
+    "controllerType": "input",
+    "controllerProps": {
+      "value": ""
+    }
+  },
+  {
+    "key": "experts",
+    "title": "Maya Experts per token (lossy)",
+    "description": "Experimental. Limit the router to its top N experts. This can change answers. Leave blank for the worker default.",
+    "controllerType": "input",
+    "controllerProps": {
+      "value": ""
+    }
   }
 ]

@@ -442,6 +442,29 @@ Core checks all GGUF shard digests before load. The native stdio adapter serves 
 streaming, reasoning and qualified tool calls through the authenticated core session. Selecting Atomic Engine for a public model ID
 requires an Atomic Engine session. An empty release manifest offers no installation.
 
+Adapter 3 can add `maya_executable` to an x86-64 CUDA 13 variant on Linux or Windows.
+The archive must contain both workers. The optional quant field `runtime: "maya-ds4"`
+selects the second one. Its `weights` pins follow shard order. `engram` (up to 32 files),
+`dspark` and `projectors` (up to one each) are optional arrays of `{name, size, sha256}`
+GGUF pins. Names are relative to the first shard. An explicit `model.yml` projector
+path still needs the declared size and hash. Maya requires `mtp: false`.
+
+Maya check rows add `runtime` and `capabilities.dspark`. Vision and DSpark describe
+locally present companions of the expected size. Loading verifies digests. Boolean
+load overrides `dspark` (default off) and `vision` (default use an available projector)
+allow requiring a feature or disabling it. Optional Maya settings and load overrides
+are `ssd_cache`, `ssd_policy`, `ssd_preload`, `cpu_threads`, `prefill_chunk`, `dspark_vram`,
+`dspark_conf` and the experimental lossy `disk_skip_w`, `disk_skip_auto`, `ram_skip_w`,
+`experts`. A blank saved field defers to the worker. Per-load values take precedence.
+The Qwen worker ignores saved Maya tuning and rejects explicit Maya overrides.
+Unload before changing options. Images
+use inline PNG or JPEG data URLs in chat completions. No new public routes.
+
+Core stages disposable derived files under
+`<data>/atomic-engine/cache/maya-ds4/<key>/`. The directory contains `ds4.txt`,
+`tensors.txt`, `engram.bin`, optional `vision.bin` and request-scoped `*.dsi` image files.
+See [local qualification](atomic-maya.md) for staging and testing.
+
 ## Splash additive control contract
 
 Splash engine builds use the `splash` engine ID with the `macos-arm64` build key. The core gates

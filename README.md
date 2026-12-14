@@ -1,6 +1,6 @@
 # atomic-chat-core
 
-TypeScript inference core of [Atomic Chat](https://github.com/AtomicBot-ai/Atomic-Chat): local llama.cpp /
+TypeScript inference core of [Atomic Chat](https://github.com/AtomicBot-ai/Atomic-Chat): local Atomic Engine / llama.cpp /
 MLX / Apple Foundation Models runtime, backend and model management, cloud providers, model router and the
 OpenAI-compatible server on `http://localhost:1337/v1`.
 
@@ -24,6 +24,27 @@ atomic-chat-core shutdown
 
 `serve` attaches to the one persistent owner for the selected data folder. The command can exit
 without unloading the model; `shutdown` explicitly stops that owner and its sessions.
+
+## DeepSeek V4.1 Flash 1214 with Atomic Engine
+
+On Windows or Linux x86-64 with NVIDIA, use a CUDA 13 archive containing
+both `strata-poly` and `maya-ds4`. Core selects Maya for a verified DeepSeek
+quantization and keeps the existing Qwen4 launch path. The archive includes
+the initial expert profile. You supply the model shards and optional companions.
+
+Start with the [local setup and tuning guide](docs/atomic-maya.md) to stage an
+archive and register weights without a catalog update. Once the model is
+registered, run this in the same shell with the manifest and data folder set.
+
+```sh
+atomic-chat-core serve "$MODEL_ID" --provider atomic-engine --ctx-size 8192 \
+  --host 127.0.0.1 --port 8080 --timeout 1800 --data-folder "$DATA"
+```
+
+Use `http://127.0.0.1:8080/v1/chat/completions` for chat, streaming and tools.
+Add `--dspark` with a registered draft or `--vision` to require the image projector.
+The first load verifies every shard. Allow time for the full read before measuring
+generation speed.
 
 ## Managed runtimes (Linux + NVIDIA)
 
