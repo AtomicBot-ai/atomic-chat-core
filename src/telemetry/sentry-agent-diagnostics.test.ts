@@ -231,3 +231,125 @@ describe('MLX install probe bounded diagnostics', () => {
     expect(error.message).toBe('The downloaded mlx-server does not run on this Mac.')
   })
 })
+
+describe('embedding start bounded diagnostics', () => {
+  const restart = { component: 'embedding', operation: 'restart' } as const
+  const spawnFailureMessage = 'The embedding engine could not be started.'
+  const unreadableGgufMessage = 'The embedding model file is not a readable GGUF.'
+
+  it('tags the embedding engine spawn failure branch for classification', () => {
+    const cause = Object.assign(new Error('spawn /private/fixture/llama-server EACCES'), {
+      code: 'EACCES',
+    })
+    const error = new AtomicCoreError(
+      'MODEL_LOAD_FAILED',
+      spawnFailureMessage,
+      '/private/fixture/llama-server: spawn EACCES',
+      { cause }
+    )
+    const diagnostic = classifyFailure(error, restart)
+    const tags = diagnosticTags(error, diagnostic)
+
+    // The wrapper code is not a cause candidate: only the innermost `code` is, so an EACCES cause is
+    // what makes this branch operational/disk_permission instead of the synthesized `unknown`.
+    expect(tags).toMatchObject({
+      diagnostic_version: 'core-v1',
+      component: 'embedding',
+      operation: 'restart',
+      failure_category: 'operational',
+      failure_reason: 'disk_permission',
+      cause_code: 'EACCES',
+      diagnostic_code: 'EMBEDDING_SPAWN_FAILED',
+      diagnostic_cause_code: 'EACCES',
+    })
+    expect(JSON.stringify(tags)).not.toContain('/private')
+    expect(JSON.stringify(tags)).not.toContain(spawnFailureMessage)
+    expect(error.code).toBe('MODEL_LOAD_FAILED')
+    expect(error.message).toBe(spawnFailureMessage)
+    expect(error.toJSON()).toEqual({
+      code: 'MODEL_LOAD_FAILED',
+      message: spawnFailureMessage,
+      details: '/private/fixture/llama-server: spawn EACCES',
+    })
+  })
+
+  it('tags an unreadable embedding GGUF for classification', () => {
+    const modelPath = '/private/models/embedding.gguf'
+    const error = new AtomicCoreError('MODEL_LOAD_FAILED', unreadableGgufMessage, modelPath)
+    const tags = diagnosticTags(error, classifyFailure(error, restart))
+
+    expect(tags).toMatchObject({
+      diagnostic_version: 'core-v1',
+      component: 'embedding',
+      operation: 'restart',
+      failure_category: 'unknown',
+      failure_reason: 'unknown',
+      cause_code: 'MODEL_LOAD_FAILED',
+      diagnostic_code: 'EMBEDDING_GGUF_UNREADABLE',
+    })
+    expect(tags['diagnostic_cause_code']).toBeUndefined()
+    expect(JSON.stringify(tags)).not.toContain('/private')
+    expect(JSON.stringify(tags)).not.toContain(unreadableGgufMessage)
+  })
+
+  it('names every non-exit embedding start branch with its own finite code', () => {
+    const cases = [
+      ['No free port for the embedding model.', 'MODEL_LOAD_FAILED', 'EMBEDDING_NO_FREE_PORT'],
+      [
+        'The embedding model started but refuses to produce vectors.',
+        'MODEL_LOAD_FAILED',
+        'EMBEDDING_REFUSED_VECTORS',
+      ],
+      [
+        'The engine started but does not serve embeddings.',
+        'EMBEDDING_ENGINE_UNSUPPORTED',
+        'EMBEDDING_NOT_SERVED',
+      ],
+      ['The embedding model does not exist.', 'MODEL_FILE_NOT_FOUND', 'EMBEDDING_MODEL_MISSING'],
+      [
+        'The embedding model projector does not exist.',
+        'MODEL_FILE_NOT_FOUND',
+        'EMBEDDING_PROJECTOR_MISSING',
+      ],
+      ['The embedding model is turned off.', 'EMBEDDING_NOT_CONFIGURED', 'EMBEDDING_DISABLED'],
+    ] as const
+
+    for (const [message, code, expectedCode] of cases) {
+      const error = new AtomicCoreError(code, message, '/private/fixture/embedding')
+      const tags = diagnosticTags(error, classifyFailure(error, restart))
+      expect(tags).toMatchObject({ diagnostic_code: expectedCode })
+      expect(JSON.stringify(tags)).not.toContain('/private')
+      expect(JSON.stringify(tags)).not.toContain(message)
+    }
+  })
+
+  it('leaves the reported failure unchanged and keeps cyclic causes finite', () => {
+    const cycleA = Object.assign(new Error('/private/fixture/cycle-a'), { code: 'PRIVATE_CODE' })
+    const cycleB = new Error('/private/fixture/cycle-b', { cause: cycleA })
+    cycleA.cause = cycleB
+    const cycleTags = diagnosticTags(cycleA, classifyFailure(cycleA, restart))
+    expect(cycleTags['diagnostic_code']).toBeUndefined()
+    expect(cycleTags['diagnostic_cause_code']).toBeUndefined()
+    expect(JSON.stringify(cycleTags)).not.toContain('PRIVATE_CODE')
+    expect(JSON.stringify(cycleTags)).not.toContain('/private')
+
+    const capture = vi.fn()
+    const observe = failureObserver({ capture })
+    const error = new AtomicCoreError(
+      'MODEL_LOAD_FAILED',
+      spawnFailureMessage,
+      '/private/fixture/llama-server: spawn EACCES'
+    )
+    observe(error, restart)
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(capture).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'operation',
+        error,
+        level: 'error',
+      })
+    )
+    expect(error.code).toBe('MODEL_LOAD_FAILED')
+    expect(error.message).toBe(spawnFailureMessage)
+  })
+})
