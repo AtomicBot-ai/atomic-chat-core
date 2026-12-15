@@ -7,7 +7,7 @@ import { StrataRuntime } from './strata-runtime.js'
 import type { StrataControlStatus } from './strata-control-plan.js'
 import type { GpuClaimHook } from '../shared/index.js'
 const ready = { state: 'ready', hostPid: 111, ownerId: 'a'.repeat(32), instanceId: 'b'.repeat(32) } as const
-function fixture(logPath?: string, monitorPollMs?: number) {
+function fixture(logPath?: string, monitorPollMs?: number, provider: 'strata' | 'atomic-engine' = 'strata') {
   const status = vi.fn(async (): Promise<StrataControlStatus> => ready)
   const stop = vi.fn(async () => true)
   const httpHealth = vi.fn(async (): Promise<string | undefined> => undefined)
@@ -18,6 +18,7 @@ function fixture(logPath?: string, monitorPollMs?: number) {
   const start = vi.fn(async () => ({ state: 'starting' as const }))
   const claimGpu = vi.fn<GpuClaimHook>(async (_claim, _signal, granted) => granted?.())
   const runtime = new StrataRuntime({
+    provider,
     prepare: async () => ({
       build: '/build',
       gpuId: 'gpu-1',
@@ -195,6 +196,23 @@ it('withdraws the session but keeps GPU and build occupancy after an unconfirmed
   expect((await f.runtime.unload('model')).success).toBe(true)
   expect(f.runtime.gpuOccupancy()).toEqual([])
   await f.runtime.shutdown()
+})
+it('rechecks a late Atomic Engine exit before a retry and blocks while the owner is still live', async () => {
+  const f = fixture(undefined, undefined, 'atomic-engine')
+  try {
+    await f.runtime.load('model')
+    f.stop.mockResolvedValueOnce(false).mockResolvedValueOnce(false)
+    expect((await f.runtime.unload('model')).success).toBe(false)
+    await expect(f.runtime.load('model')).rejects.toMatchObject({ code: 'GPU_BUSY' })
+    expect(f.start).toHaveBeenCalledOnce()
+    expect(f.runtime.gpuOccupancy()).toMatchObject([{ state: 'stop-unconfirmed' }])
+    await f.runtime.load('model')
+    expect(f.start).toHaveBeenCalledTimes(2)
+    expect(f.close).toHaveBeenCalledOnce()
+    expect(f.runtime.getLoadedModels()).toEqual(['model'])
+  } finally {
+    await f.runtime.shutdown()
+  }
 })
 it('cancels during startup and waits for stop before returning cancellation', async () => {
   const f = fixture()

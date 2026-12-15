@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path'
 import { freemem } from 'node:os'
 import { contextLengthExceededError } from '../server/public/index.js'
 import { AtomicCoreError } from '../contracts/index.js'
-import { sha256File } from '../downloads/index.js'
 import type { DataLayout } from '../config/index.js'
 import { atomicDevice, type AtomicFilePin, type AtomicVariant, type Build } from '../engine-builds/index.js'
 import { ModelRegistry, ggufShardSetPaths } from '../models/index.js'
@@ -44,7 +43,7 @@ function quantFor(v: AtomicVariant, entry: ModelEntry) {
   const byName = entry.id.includes('/') ? [] : v.quants.filter((q) => q.model_id.endsWith('/' + entry.id))
   if (byName.length === 1) return byName[0]
   if (!entry.yml.model_sha256) return
-  const byDigest = v.quants.filter((q) => q.weights[0]?.sha256 === entry.yml.model_sha256)
+  const byDigest = v.quants.filter((q) => q.weights[0]?.sha256 === entry.yml.model_sha256?.toLowerCase())
   return byDigest.length === 1 ? byDigest[0] : undefined
 }
 
@@ -81,37 +80,20 @@ function contextPlan(
   })!
 }
 
+// Integrity is checked at download. Loading should not stream every shard through SHA-256 again.
+async function matchesFile(path: string, pin: AtomicFilePin, recordedSha256?: string) {
+  if (recordedSha256 && recordedSha256.toLowerCase() !== pin.sha256) return false
+  const info = await stat(path).catch(() => undefined)
+  return info?.isFile() && info.size === pin.size
+}
+
 export function wireAtomicEngine(o: Options) {
   const registry = new ModelRegistry(o.layout, 'atomic-engine')
-  const verified = new Map<string, string>()
-  async function checkFile(
-    path: string,
-    pins: AtomicFilePin[],
-    verify: boolean,
-    signal?: AbortSignal,
-    large = false
-  ) {
-    const s = await stat(path, { bigint: true }).catch(() => undefined)
-    if (!s?.isFile()) return false
-    const candidates = pins.filter((p) => BigInt(p.size) === s.size)
-    if (!candidates.length || !verify) return candidates.length > 0
-    const key = [s.dev, s.ino, s.ctimeNs, s.mtimeNs, s.size].join(':')
-    if (!candidates.some((p) => verified.get(path) === key + ':' + p.sha256)) {
-      // Avoid millions of small reads on a cold DeepSeek load.
-      const digest = await sha256File(path, signal, large ? 4 * 1024 * 1024 : undefined)
-      if (!candidates.some((p) => p.sha256 === digest)) return false
-      verified.set(path, key + ':' + digest)
-    }
-    return true
-  }
   async function describe(
     v: AtomicVariant,
     entry: ModelEntry,
     device: StrataHostFacts['devices'][number],
-    mtp: boolean,
-    verify = false,
-    signal?: AbortSignal,
-    options: Record<string, unknown> = {}
+    mtp: boolean
   ) {
     const q = quantFor(v, entry)
     if (!q || entry.yml.embedding) return
@@ -124,7 +106,7 @@ export function wireAtomicEngine(o: Options) {
       const dir = dirname(modelPath)
       for (const pin of q.engram ?? []) {
         const path = join(dir, pin.name)
-        if (!(await checkFile(path, [pin], verify, signal, true))) return
+        if (!(await matchesFile(path, pin))) return
         inputs.engram.push(path)
       }
       // A shared Engram can replace the trailing shard(s) omitted by some quantizers.
@@ -134,31 +116,16 @@ export function wireAtomicEngine(o: Options) {
         draft = q.dspark?.[0]
       if (projector) {
         const path = mmprojPath ?? join(dir, projector.name)
-        if (await checkFile(path, [projector], false)) {
-          if (verify && options.vision !== false && !(await checkFile(path, [projector], true, signal, true)))
-            return incompatible('Maya projector checksum mismatch.')
-          inputs.mmproj = path
-        }
+        if (await matchesFile(path, projector, entry.yml.mmproj_sha256)) inputs.mmproj = path
       }
       if (draft) {
         const path = join(dir, draft.name)
-        if (await checkFile(path, [draft], false)) {
-          if (verify && options.dspark === true && !(await checkFile(path, [draft], true, signal, true)))
-            return incompatible('DSpark checksum mismatch.')
-          inputs.dspark = path
-        }
+        if (await matchesFile(path, draft)) inputs.dspark = path
       }
     }
     if (shards.length !== q.weights.length) return
-    if (verify && maya) {
-      if (options.dspark === true && !inputs.dspark)
-        return incompatible('Missing or incompatible DSpark GGUF.')
-      if (options.vision === true && !inputs.mmproj)
-        return incompatible('Missing or incompatible DeepSeek projector.')
-    }
     for (const [i, path] of shards.entries()) {
-      if (verify && maya) o.log?.('info', 'Checking Maya GGUF ' + (i + 1) + '/' + shards.length)
-      if (!(await checkFile(path, [q.weights[i]!], verify, signal, maya))) return
+      if (!(await matchesFile(path, q.weights[i]!, i === 0 ? entry.yml.model_sha256 : undefined))) return
     }
     return {
       ...(maya ? { runtime: q.runtime, inputs } : {}),
@@ -232,15 +199,8 @@ export function wireAtomicEngine(o: Options) {
       const requested = parseMayaSettings(opts.overrides ?? {}, true)
       if (!settings.dspark && (requested.dspark_conf !== undefined || requested.dspark_vram !== undefined))
         throw new AtomicCoreError('INVALID_ARGUMENT', 'DSpark tuning requires DSpark to be enabled.')
-      const model = await describe(
-        v,
-        await registry.get(modelId),
-        device,
-        settings.mtp !== false,
-        true,
-        signal,
-        settings
-      )
+      const model = await describe(v, await registry.get(modelId), device, settings.mtp !== false)
+      signal.throwIfAborted()
       if (!model) return incompatible('The GGUF files do not match a supported Atomic Engine quantization.')
       const configured = Number(settings.context_length ?? 0)
       const context = configured === 0 ? model.contextPlan.recommendedCtx : configured

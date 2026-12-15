@@ -88,3 +88,8 @@ card and run a downloaded addition. Confirm that the installed tag stays r7
 and no engine download starts. Restart offline and reopen the same model.
 After withdrawing the addition and refreshing, verify that the original
 IQ2_XS still runs. On Metal, the additions must never be offered for launch.
+
+On CUDA with a supported DeepSeek quant, load after download validation. Confirm
+the Core log has no second shard scan and Maya starts with the saved settings.
+Restart Core and confirm the same model can load again without rehashing.
+Cancel a Maya load and retry once the old worker exits. The retry should not require restarting Core.

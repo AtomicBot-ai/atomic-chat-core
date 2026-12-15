@@ -193,6 +193,11 @@ export class StrataRuntime implements LocalRuntime {
   }
 
   private async start(modelId: string, opts: LocalLoadOptions, cancel: AbortSignal): Promise<SessionInfo> {
+    // A native worker can close after its bounded shutdown wait. Recheck the
+    // same owner before retrying a load, without releasing an unconfirmed GPU.
+    const previous = this.held.get(modelId)
+    if (this.options.provider === 'atomic-engine' && previous?.occupancy.state === 'stop-unconfirmed')
+      await this.stop(modelId, previous)
     if (this.held.has(modelId) || this.options.retained?.().some((row) => row.modelId === modelId))
       throw busy(this.name)
     const signals = [cancel, this.close.signal, ...(opts.signal ? [opts.signal] : [])]
