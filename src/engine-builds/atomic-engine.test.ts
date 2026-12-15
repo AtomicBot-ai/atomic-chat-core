@@ -148,6 +148,30 @@ it('allows a second qualified GGUF model from the manifest', () => {
   ).toContainEqual(quant)
 })
 
+it('keeps extra quants separate from the immutable release and rejects ambiguous or invalid pins', () => {
+  const quant = { ...variant.quants[0]!, model_id: 'Lab/Extra' }
+  const group = { tag: release.tag, targets: [variant.target], quants: [quant] }
+  const parse = (extra_quants: unknown) => parseAtomicManifest({ ...fixture, extra_quants })
+  expect(parse([group])).toEqual({ ...parseAtomicManifest(fixture), extra_quants: [group] })
+  for (const invalid of [
+    {},
+    [group, group],
+    [{ ...group, tag: 'atomic-v1.2.3-r9' }],
+    [{ ...group, targets: [] }],
+    [{ ...group, targets: [variant.target, variant.target] }],
+    [{ ...group, targets: ['windows-x86_64-cuda13'] }],
+    [{ ...group, quants: [] }],
+    [{ ...group, quants: variant.quants }],
+    [{ ...group, quants: [{ ...quant, weights: [{ size: 7, sha256: 'bad' }] }] }],
+    [{ ...group, quants: [{ ...quant, runtime: 'maya-ds4', mtp: false }] }],
+  ])
+    expect(() => parse(invalid)).toThrow(/extra quants/)
+  const future = { ...release, minimum_core_version: '99.0.0' }
+  expect(parseAtomicManifest({ ...fixture, releases: [future], extra_quants: [group] }).extra_quants).toEqual(
+    []
+  )
+})
+
 it.each(['linux', 'windows'])('accepts only pinned v3 Maya quants in a dual CUDA 13 archive on %s', (os) => {
   const companion = { ...variant.quants[0]!.weights[0]!, name: 'side.gguf' }
   const quant = {

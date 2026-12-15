@@ -113,6 +113,7 @@ export interface EngineBuildsDeps {
   manifests: {
     [K in EngineBuildId]: {
       read(options?: { force?: boolean; proxy?: ProxyConfig | null }): Promise<ManifestRead<ManifestOf[K]>>
+      cached?(): Promise<ManifestOf[K] | null>
     }
   }
   hardware: () => Promise<Pick<HardwareFacts, 'osType' | 'arch' | 'cpuExtensions' | 'gpus'>>
@@ -608,7 +609,20 @@ export class EngineBuildsService {
 
   /** The build the next load of `engine` uses, with what its record keeps (GenieX: the probe's devices). */
   async activeBuild(engine: EngineBuildId): Promise<Build | undefined> {
-    return this.activeOf(engine, await this.builds(engine))
+    const build = this.activeOf(engine, await this.builds(engine))
+    if (engine !== 'atomic-engine' || !build?.atomicVariant || !build.atomicRelease) return build
+    // Catalog refresh owns network access. A model check or load only reads the last accepted pins.
+    const cached = await this.deps.manifests['atomic-engine'].cached?.()
+    if (!cached?.extra_quants?.length) return build
+    const release = cached.releases.find((r) => r.tag === build.tag)
+    if (!isDeepStrictEqual(release, build.atomicRelease)) return build
+    const variant = build.atomicVariant
+    const extra = cached.extra_quants
+      .filter((g) => g.tag === build.tag && g.targets.includes(variant.target))
+      .flatMap((g) => g.quants)
+    return extra.length
+      ? { ...build, atomicVariant: { ...variant, quants: [...variant.quants, ...extra] } }
+      : build
   }
 
   /** The build the next MLX load starts: the newest of bundled and downloaded, bundled on a tie. */

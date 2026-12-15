@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { c as tarCreate } from 'tar'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import atomicFixture from '../fixtures/atomic-engine/manifest.json' with { type: 'json' }
 import { startBackendInstallFixture } from '../helpers/backend-install-e2e.js'
 import type { InstallFixture } from '../helpers/backend-install-e2e.js'
 import * as core from '../helpers/compiled-core.js'
@@ -928,6 +929,51 @@ describe.skipIf(!existsSync(BIN) || !POSIX)('audio.cpp through /engines', () => 
     }
   }, 120_000)
 })
+
+it.skipIf(!existsSync(BIN) || process.platform !== 'darwin' || process.arch !== 'arm64')(
+  'refreshes extra quants for an installed Atomic Engine without replacing its release',
+  async () => {
+    const release = atomicFixture.releases[0]!
+    const variant = release.variants[0]!
+    const dir = join(dataFolder, 'atomic-engine', 'backends', release.tag, variant.target)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, '.atomic-owned'), 'atomic-chat\n')
+    const install = JSON.stringify({ release, installed_at: 1 })
+    await writeFile(join(dir, 'install.json'), install)
+    const file = join(dataFolder, 'atomic-engine.json')
+    await writeFile(file, JSON.stringify(atomicFixture))
+    const { ready } = await core.startDaemon(dataFolder, daemons, [], {
+      ATOMIC_ENGINE_MANIFEST_URL: pathToFileURL(file).href,
+    })
+    const refresh = async () => {
+      const response = await send(ready, 'POST', '/engine-builds/atomic-engine/catalog', { force: true })
+      expect(response.status).toBe(200)
+    }
+    const extra = { ...variant.quants[0]!, model_id: 'Lab/Extra' }
+    const check = async () => {
+      const response = await send(ready, 'POST', '/models/atomic-engine/check', { model_id: extra.model_id })
+      expect(response.status).toBe(200)
+      return response.json()
+    }
+    const original = variant.quants.map((q) => q.model_id)
+    await refresh()
+    expect(await check()).toMatchObject({ quants: original })
+    const group = { tag: release.tag, targets: [variant.target], quants: [extra] }
+    const publish = (extra_quants: unknown[]) =>
+      writeFile(file, JSON.stringify({ ...atomicFixture, extra_quants }))
+    await publish([group])
+    await refresh()
+    await rm(file)
+    expect(await check()).toMatchObject({ quants: [...original, extra.model_id] })
+    await publish([group, group])
+    await refresh()
+    expect(await check()).toMatchObject({ quants: [...original, extra.model_id] })
+    await publish([])
+    await refresh()
+    expect(await check()).toMatchObject({ quants: original })
+    expect(await readFile(join(dir, 'install.json'), 'utf8')).toBe(install)
+  }
+)
 
 it('exposes an unpublished Atomic Engine manifest and refuses a GGUF load without an engine', async () => {
   const manifest = join(dataFolder, 'atomic-engine.json')

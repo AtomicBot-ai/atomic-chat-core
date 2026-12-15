@@ -273,7 +273,10 @@ function harness(
       'mlx': { read: async () => manifests.mlx },
       'foundry-local': { read: async () => manifests['foundry-local'] },
       'litert-lm': { read: async () => manifests['litert-lm'] },
-      'atomic-engine': { read: async () => manifests['atomic-engine'] },
+      'atomic-engine': {
+        read: async () => manifests['atomic-engine'],
+        cached: async () => manifests['atomic-engine'].manifest,
+      },
       'strata': { read: async () => manifests.strata },
       'splash': {
         read: async () => ({ manifest: null, source: null, fetched_at: null, error: 'not configured' }),
@@ -2469,6 +2472,68 @@ it('reserves Strata task IDs across engines until the installation finishes', as
     await rejected
   }
 })
+
+it.each(['linux', 'windows'])(
+  'applies cached extra quants only to the exact installed %s CUDA release',
+  async (os) => {
+    const h = harness({
+      strataHardware: async () => ({
+        os,
+        arch: 'x64',
+        glibcVersion: '2.35',
+        ramBytes: 64e9,
+        devices: [
+          {
+            id: 'cuda:0',
+            vendor: 'nvidia',
+            ordinal: 0,
+            architecture: 'sm_89',
+            driverVersion: '580.65',
+            memoryBytes: 24e9,
+            unified: false,
+          },
+        ],
+      }),
+    })
+    const base = atomicFixture.releases[0]!
+    const metal = base.variants[0]!
+    const cuda = (platform: string) => ({
+      ...metal,
+      target: platform + '-x86_64-cuda13',
+      minimum_driver: '580.65',
+      gpu_architectures: ['sm_89'],
+      maya_executable: platform === 'linux' ? 'maya-ds4' : 'maya-ds4.exe',
+    })
+    const release = { ...base, adapter_version: 3, variants: [metal, cuda('linux'), cuda('windows')] }
+    const dir = join(data.layout.provider('atomic-engine').backendsDir, release.tag, cuda(os).target)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, '.atomic-owned'), 'atomic-chat\n')
+    const install = JSON.stringify({ release, installed_at: 1 })
+    await writeFile(join(dir, 'install.json'), install)
+    const quant = { ...metal.quants[0]!, model_id: 'Lab/Flash', runtime: 'maya-ds4', mtp: false }
+    const group = { tag: release.tag, targets: [cuda(os).target], quants: [quant] }
+    const cached = h.manifests['atomic-engine']
+    const active = async () => (await h.service.activeBuild('atomic-engine'))?.atomicVariant?.quants
+    expect(await active()).toEqual(metal.quants)
+    const refresh = (targets: string[], record = release) => {
+      cached.manifest = parseAtomicManifest({
+        schema_version: 1,
+        releases: [record],
+        extra_quants: [{ ...group, targets }],
+      })
+    }
+    refresh([cuda(os === 'windows' ? 'linux' : 'windows').target])
+    expect(await active()).toEqual(metal.quants)
+    refresh(group.targets)
+    expect(await active()).toEqual([...metal.quants, quant])
+    expect((await h.service.checkUpdates('atomic-engine')).update_needed).toBe(false)
+    expect(await readFile(join(dir, 'install.json'), 'utf8')).toBe(install)
+    refresh(group.targets, { ...release, minimum_core_version: '0.25.0' })
+    expect(await active()).toEqual(metal.quants)
+    cached.manifest = parseAtomicManifest({ schema_version: 1, releases: [release] })
+    expect(await active()).toEqual(metal.quants)
+  }
+)
 
 it('installs the Atomic Engine executable, preserves the active build on a bad update and then activates a qualified rebuild', async () => {
   const h = harness({
