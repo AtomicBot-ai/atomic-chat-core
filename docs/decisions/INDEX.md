@@ -363,3 +363,4 @@ add a new one that says which record it supersedes.
 - **2026-12-11** — [Install Strata from official release assets](2026-12-11-install-strata-from-official-release-assets.md)
 - [Install Strata Windows and Linux CUDA 13 from upstream](2026-12-11-install-strata-x64-cuda-from-upstream.md)
 - **2026-12-14** — [Run DeepSeek V4.1 in a second Atomic Engine worker](2026-12-14-maya-ds4.md)
+- [Tag every non-exit embedding start branch with a finite diagnostic code](2026-12-15-embedding-start-branch-diagnostics.md)
