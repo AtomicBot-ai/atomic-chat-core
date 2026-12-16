@@ -19,13 +19,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isJsonObject, serdeToString } from './json.js'
 import type { JsonObject, JsonValue } from './json.js'
 
-/**
- * Prepended to every request's `instructions`. The endpoint is Codex's, and its models otherwise
- * assume a coding-agent harness that is not us.
- */
+/** Shared with the app's ChatGPT route and its recorded requests. */
 export const COMPATIBILITY_INSTRUCTIONS =
-  "You are operating inside Atomic Chat. Follow the user's instructions, " +
-  'use only tools supplied in this request, and return concise, accurate results.'
+  'Answer the user directly in Atomic Chat. Keep replies focused and flag uncertainty. ' +
+  'You can call the tools listed for this turn and no others. If none are available, reply in text.'
 
 /** The Responses API caps ids at 64 characters (bytes, as Rust counts them). */
 const MAX_CALL_ID_LEN = 64
@@ -52,11 +49,6 @@ function asArray(value: JsonValue | undefined): JsonValue[] | undefined {
 function asU64(value: JsonValue | undefined): number | undefined {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return undefined
   return value === 0 ? 0 : value // folds -0
-}
-
-/** An object built key by key without `__proto__` turning into a prototype assignment. */
-function objectFrom(entries: Iterable<readonly [string, JsonValue]>): JsonObject {
-  return Object.fromEntries(entries) as JsonObject
 }
 
 /** `flatten_content_to_text` from the Rust responses shim: a string, or the concatenated part texts. */
@@ -277,46 +269,54 @@ export function chatToolToResponses(tool: JsonValue): JsonObject | undefined {
   const out: JsonObject = { type: 'function', name }
   const description = get(fn, 'description')
   if (description !== undefined) out['description'] = description
-  // Every object schema has to carry `properties`, including nested combinators — the endpoint
-  // rejects one that does not.
   out['parameters'] = normalizeFunctionSchema(get(fn, 'parameters'))
   const strict = get(fn, 'strict')
   if (strict !== undefined) out['strict'] = strict
   return out
 }
 
-/**
- * Fill in `properties` on every object schema, recursing through the places a JSON Schema can nest
- * one. A missing or non-object schema becomes `{type: "object", properties: {}}` — including a
- * non-object entry inside `properties` / `$defs` / `definitions` / `anyOf` / `oneOf` / `allOf` /
- * `prefixItems`, whereas a non-object `items` / `additionalProperties` / `not` is left alone.
- */
+/** Copy schema nodes on demand. Leave opaque values (examples, defaults, extensions) alone. */
 export function normalizeFunctionSchema(schema: JsonValue | undefined): JsonObject {
-  if (schema === undefined || !isJsonObject(schema)) return { type: 'object', properties: {} }
+  const pending: JsonObject[] = []
+  function enqueue(value: JsonValue | undefined): JsonObject {
+    if (!isJsonObject(value)) return { type: 'object', properties: {} }
+    const copy = { ...value }
+    pending.push(copy)
+    return copy
+  }
 
-  const out: JsonObject = objectFrom(Object.entries(schema))
-  for (const key of ['properties', '$defs', 'definitions']) {
-    const children = out[key]
-    if (children !== undefined && isJsonObject(children)) {
-      out[key] = objectFrom(
-        Object.entries(children).map(([name, child]) => [name, normalizeFunctionSchema(child)])
-      )
+  const root = enqueue(schema)
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    const kind = node['type']
+    const acceptsObject = Array.isArray(kind) ? kind.includes('object') : kind === 'object'
+    if (acceptsObject && !isJsonObject(node['properties'])) node['properties'] = {}
+
+    for (const [key, value] of Object.entries(node)) {
+      switch (key) {
+        case 'definitions':
+        case '$defs':
+        case 'properties':
+          if (isJsonObject(value)) {
+            node[key] = Object.fromEntries(
+              Object.entries(value).map(([name, child]) => [name, enqueue(child)])
+            )
+          }
+          break
+        case 'prefixItems':
+        case 'allOf':
+        case 'anyOf':
+        case 'oneOf':
+          if (Array.isArray(value)) node[key] = value.map(enqueue)
+          break
+        case 'additionalProperties':
+        case 'not':
+        case 'items':
+          if (isJsonObject(value)) node[key] = enqueue(value)
+          break
+      }
     }
   }
-  for (const key of ['items', 'additionalProperties', 'not']) {
-    const child = out[key]
-    if (child !== undefined && isJsonObject(child)) out[key] = normalizeFunctionSchema(child)
-  }
-  for (const key of ['anyOf', 'oneOf', 'allOf', 'prefixItems']) {
-    const children = out[key]
-    if (Array.isArray(children)) out[key] = children.map((child) => normalizeFunctionSchema(child))
-  }
-
-  const type = out['type']
-  const isObject = type === 'object' || (Array.isArray(type) && type.some((t) => t === 'object'))
-  const properties = out['properties']
-  if (isObject && (properties === undefined || !isJsonObject(properties))) out['properties'] = {}
-  return out
+  return root
 }
 
 /** `"auto" | "none" | "required"` pass through; a named function is flattened; anything else is `auto`. */

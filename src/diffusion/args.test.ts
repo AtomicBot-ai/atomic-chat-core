@@ -274,6 +274,38 @@ describe('the CPU-backend recovery', () => {
     expect(withoutDeviceBackendFlags(['-x', '--backend'])).toEqual(['-x'])
   })
 
+  it('clears inline assignments and incomplete switches without eating unrelated options', () => {
+    const args = [
+      '--backend=te=cpu,diffusion=CUDA0',
+      '--backend',
+      '-v',
+      '--backend',
+      'vulkan',
+      '--backend-cache',
+      'keep',
+      '--backend',
+      '--backend=cpu',
+    ]
+    const recovered = cpuBackendExtraArgs(args)
+    expect(recovered).toEqual(['-v', '--backend-cache', 'keep', '--backend', 'cpu'])
+    expect(cpuBackendExtraArgs(recovered)).toEqual(recovered)
+    expect(commandSummaryForLog(recovered)).toBe('backend=cpu')
+    expect(commandSummaryForLog(['--seed', '-1', '--threads', '-v'])).toBe('seed=-1')
+  })
+
+  it('keeps each launch independent of changes to previous placement lists', () => {
+    offloadFlags('model').pop()
+    offloadCpuModules('model').pop()
+    expect(offloadFlags('model')).toEqual(['--offload-to-cpu', '--vae-tiling'])
+    expect(offloadCpuModules('model')).toEqual(['te', 'vae'])
+  })
+
+  it('recognizes the abort in either stream order and ignores unrelated diagnostics', () => {
+    expect(isGgmlUnsupportedOpAbort('GGML_ABORT: Unsupported operation')).toBe(true)
+    expect(isGgmlUnsupportedOpAbort('ggml_abort: unsupported option --threads')).toBe(false)
+    expect(isGgmlUnsupportedOpAbort('unsupported op, no_ggml_abort')).toBe(false)
+  })
+
   it('keeps the CPU modules’ --backend and appends the bare cpu after it, which sd.cpp joins into all-CPU', () => {
     const recovered = {
       ...spec(zImageFiles(), 'model'),
@@ -488,6 +520,31 @@ describe('buildImgGenRequest', () => {
     // An empty sampler name is "unset", and it does not fall back to the family's either.
     const blank = buildImgGenRequest(request({ samplingMethod: '' }), FLUX, 1, NO_INPUTS)
     expect(blank['sample_params']).not.toHaveProperty('sample_method')
+  })
+
+  it('uses the same sampler for both endpoints and preserves explicit zero values', () => {
+    const controls = { steps: 2, cfgScale: 0, guidance: 0, flowShift: 0, samplingMethod: '' }
+    const family = { ...FLUX, sigmas: [1, 0.4] }
+    const inputs = { refs: ['ignored'], init: 'FIRST', mask: 'ignored', end: 'LAST' }
+    const image = buildImgGenRequest(
+      request({ ...controls, workflow: 'transform', strength: 0 }),
+      family,
+      0,
+      inputs
+    )
+    const video = buildVidGenRequest(sampleVideoRequest(controls), family, 0, inputs)
+    expect(image['sample_params']).toStrictEqual({
+      guidance: { txt_cfg: 0, distilled_guidance: 0 },
+      flow_shift: 0,
+      sample_steps: 2,
+      custom_sigmas: [1, 0.4, 0],
+    })
+    expect(video['sample_params']).toStrictEqual(image['sample_params'])
+    expect(image['strength']).toBe(0)
+    expect(image).not.toHaveProperty('end_image')
+    for (const key of ['strength', 'batch_count', 'mask_image', 'ref_images']) {
+      expect(video).not.toHaveProperty(key)
+    }
   })
 
   it('never sends a batch of zero', () => {

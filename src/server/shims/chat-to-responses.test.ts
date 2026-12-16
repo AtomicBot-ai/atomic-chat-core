@@ -224,6 +224,33 @@ describe('tool definitions', () => {
     })
   })
 
+  it('keeps literal data, boolean constraints and user-defined property names intact', () => {
+    const literal = { type: 'object' }
+    const input = {
+      type: ['object', 'null'],
+      properties: { ['__proto__']: literal, type: { type: 'object', properties: null } },
+      additionalProperties: false,
+      default: literal,
+      examples: [literal],
+    }
+    const result = normalizeFunctionSchema(input)
+    const expected = { type: 'object', properties: {} }
+    expect(result).toStrictEqual({
+      ...input,
+      properties: { ['__proto__']: expected, type: expected },
+    })
+    expect(input.properties.type.properties).toBeNull()
+    expect(literal).toStrictEqual({ type: 'object' })
+  })
+
+  it('processes long chains of array schemas without recursive calls', () => {
+    let schema: JsonObject = { type: 'object' }
+    for (let i = 0; i < 10_000; i++) schema = { items: schema }
+    let node = normalizeFunctionSchema(schema)
+    for (let i = 0; i < 10_000; i++) node = node['items'] as JsonObject
+    expect(node).toEqual({ type: 'object', properties: {} })
+  })
+
   it('flattens a named tool_choice and defaults anything unusable to auto', () => {
     expect(chatToolChoiceToResponses('none')).toBe('none')
     expect(chatToolChoiceToResponses({ type: 'function', function: { name: 's' } })).toEqual({
