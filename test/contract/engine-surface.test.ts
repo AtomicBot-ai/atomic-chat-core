@@ -8,6 +8,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { engineConfig, engineContract } from '../../scripts/lib/engine-io.mjs'
 import {
   buildReport,
   candidateCompleteness,
@@ -35,7 +36,8 @@ import baseline from '../../src/backend/catalog/upstream-releases-baseline.json'
 
 const fixture = (path: string) =>
   readFileSync(new URL(`../fixtures/llamacpp/${path}`, import.meta.url), 'utf8')
-const contract = JSON.parse(fixture('engine-contract.json')) as SurfaceContract
+const contract = engineContract(engineConfig('llamacpp-upstream'))
+const prismContract = engineContract(engineConfig('atomic-prism'))
 const release = (tag: string) =>
   JSON.parse(fixture(`releases/${tag}.json`)) as { tag: string; assets: string[] }
 const ids = (findings: Array<{ id: string; severity: string }>, severity: string) =>
@@ -112,15 +114,19 @@ describe('H4: the release archives', () => {
     ])
   })
 
-  it('an archive neither build had is not a loss (the mirror never carries macos-x64)', () => {
-    const mirrored = (tag: string) =>
-      baseline.releases[0]!.assets.map((a) => a.name.replace(baseline.releases[0]!.tag, tag))
-    const findings = check(
-      { tag: 'b11617', assets: mirrored('b11617') },
-      { tag: 'b11463', assets: mirrored('b11463') }
-    )
-    expect(ids(findings, 'break')).toEqual([])
-    expect(ids(findings, 'info')).toContain('assets.core_backends/macos-x64/macos-x64')
+  it('accepts a release without macos-x64 even when the pin shipped it', () => {
+    const next = candidate((names) => names.filter((n) => !n.endsWith('-bin-macos-x64.tar.gz')))
+    expect(ids(check(next), 'break')).toEqual([])
+    expect(candidateCompleteness(contract, MIRROR_WHITELIST, next.tag, next.assets).complete).toBe(true)
+  })
+
+  it('still checks macos-x64 for PrismML and only flags a loss if the pin shipped it', () => {
+    const withoutIntel = candidate((names) => names.filter((n) => !n.endsWith('-bin-macos-x64.tar.gz')))
+    const compare = (before: typeof pin) =>
+      checkAssets(prismContract, { candidate: withoutIntel, pin: before, whitelist: null })
+    const id = 'assets.core_backends/macos-x64/macos-x64'
+    expect(ids(compare(pin), 'break')).toEqual([id])
+    expect(ids(compare(withoutIntel), 'info')).toContain(id)
   })
 
   it('calls a release complete once every required and every CPU archive is up', () => {
@@ -139,17 +145,13 @@ describe('H4: the release archives', () => {
       ])
     )
     const mirrored = baseline.releases[0]!.assets.map((a) => a.name)
-    const ci = ['linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64', 'windows-arm64']
-    expect(candidateCompleteness(contract, MIRROR_WHITELIST, 'b11463', mirrored).missing).toEqual([
-      { kind: 'core', platform: 'macos-x64', backend: 'macos-x64' },
-    ])
-    expect(candidateCompleteness(contract, MIRROR_WHITELIST, 'b11463', mirrored, ci).complete).toBe(true)
+    expect(candidateCompleteness(contract, MIRROR_WHITELIST, 'b11463', mirrored).complete).toBe(true)
   })
 
   it('checks no mirror for an engine conf does not mirror (PrismML), and its tags read as they are', () => {
     const tag = 'prism-b10787-73bfe6c'
     const prism = (t: string) => release('b11617').assets.map((n) => n.replace('b11617', t))
-    const findings = checkAssets(contract, {
+    const findings = checkAssets(prismContract, {
       candidate: { tag, assets: prism(tag) },
       pin: { tag: 'prism-b10754-2459f68', assets: prism('prism-b10754-2459f68') },
       whitelist: null,
@@ -157,12 +159,12 @@ describe('H4: the release archives', () => {
     expect(findings.filter((f) => f.check === 'assets.mirror')).toEqual([])
     expect(findings.filter((f) => f.severity !== 'info')).toEqual([])
     const ci = ['linux-x64', 'macos-arm64', 'windows-x64']
-    expect(candidateCompleteness(contract, null, tag, prism(tag), ci)).toEqual({
+    expect(candidateCompleteness(prismContract, null, tag, prism(tag), ci)).toEqual({
       complete: true,
       missing: [],
     })
     expect(
-      candidateCompleteness(contract, null, tag, [`llama-${tag}-bin-macos-arm64.tar.gz`], ci).missing
+      candidateCompleteness(prismContract, null, tag, [`llama-${tag}-bin-macos-arm64.tar.gz`], ci).missing
     ).toEqual([
       { kind: 'core', platform: 'linux-x64', backend: 'linux-cpu-x64' },
       { kind: 'core', platform: 'windows-x64', backend: 'win-cpu-x64' },
@@ -309,12 +311,6 @@ describe('the watched paths', () => {
 
   it('checks the projector source for the engine and build that produced the candidate', () => {
     const model = 'tools/mtmd/mtmd-model.cpp'
-    const config = JSON.parse(readFileSync('.github/engine-candidate/atomic-prism.json', 'utf8'))
-    const prism = {
-      ...contract,
-      engine: config.engine,
-      upstream: { ...contract.upstream, ...config.upstream },
-    }
     const projectors = (c: SurfaceContract, build?: number) =>
       watchedPaths(c, build)
         .map(({ path }) => path)
@@ -323,8 +319,8 @@ describe('the watched paths', () => {
     expect(projectors(contract)).toEqual([clip.path, model])
     expect(projectors(contract, 12210)).toEqual([clip.path])
     expect(projectors(contract, 12211)).toEqual([model])
-    expect(projectors(prism)).toEqual([clip.path])
-    expect(projectors(prism, 12335)).toEqual([clip.path])
+    expect(projectors(prismContract)).toEqual([clip.path])
+    expect(projectors(prismContract, 12335)).toEqual([clip.path])
   })
 
   it('warns when the range removes a watched file', () => {

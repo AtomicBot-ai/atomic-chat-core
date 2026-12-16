@@ -5,6 +5,14 @@
   "tag_pattern": "^prism-b\\d+-[0-9a-f]{7}$",
   "pins": "prism-manifest",
   "mirror": false,
+  "extra_core_backends": [
+    {
+      "platform": "macos-x64",
+      "backend": "macos-x64",
+      "cpu": true,
+      "asset": "llama-{tag}-bin-macos-x64\\.tar\\.gz"
+    }
+  ],
   "upstream": {
     "repo": "PrismML-Eng/llama.cpp",
     "branch": "prism",

@@ -337,11 +337,10 @@ function decisionPresence(builds: readonly number[]): Presence {
   return presence
 }
 
-/** The platforms core ships for, as `determineSupportedBackends` spells them. */
+/** Platforms required for new upstream releases. ggml-org/llama.cpp#34402 retired macos-x64. */
 const ASSET_PLATFORMS: ReadonlyArray<{ platform: string; os: string; arch: string }> = [
   { platform: 'linux-x64', os: 'linux', arch: 'x86_64' },
   { platform: 'linux-arm64', os: 'linux', arch: 'aarch64' },
-  { platform: 'macos-x64', os: 'macos', arch: 'x86_64' },
   { platform: 'macos-arm64', os: 'macos', arch: 'aarch64' },
   { platform: 'windows-x64', os: 'windows', arch: 'x86_64' },
   { platform: 'windows-arm64', os: 'windows', arch: 'aarch64' },
@@ -368,7 +367,7 @@ export function backendAssetPattern(backend: string): string {
     .replace('\\{tag\\}', '{tag}')
 }
 
-/** Every backend core installs, per platform, with every hardware feature on. */
+/** Backends on each required platform with every hardware feature on. */
 export function coreBackendAssets(): ContractAsset[] {
   const all = normalizeFeatures({ cuda12: true, cuda13: true, vulkan: true, rocm: true, opencl: true })
   return ASSET_PLATFORMS.flatMap(({ platform, os, arch }) =>

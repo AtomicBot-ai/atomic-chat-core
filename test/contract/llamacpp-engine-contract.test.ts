@@ -106,7 +106,6 @@ describe('the archives core installs (assets.core_backends)', () => {
       for (const [platform, os, arch] of [
         ['linux-x64', 'linux', 'x64'],
         ['linux-arm64', 'linux', 'arm64'],
-        ['macos-x64', 'macos', 'x64'],
         ['macos-arm64', 'macos', 'arm64'],
         ['windows-x64', 'windows', 'x64'],
         ['windows-arm64', 'windows', 'arm64'],
@@ -123,16 +122,9 @@ describe('the archives core installs (assets.core_backends)', () => {
     }
   )
 
-  it('marks the one backend of each platform every host runs', () => {
+  it('marks the CPU backend for each required upstream platform', () => {
     const cpu = contract.assets.core_backends.filter((b) => b.cpu).map((b) => b.backend)
-    expect(cpu).toEqual([
-      'linux-cpu-x64',
-      'linux-cpu-arm64',
-      'macos-x64',
-      'macos-arm64',
-      'win-cpu-x64',
-      'win-cpu-arm64',
-    ])
+    expect(cpu).toEqual(['linux-cpu-x64', 'linux-cpu-arm64', 'macos-arm64', 'win-cpu-x64', 'win-cpu-arm64'])
   })
 
   it('frees the toolkit minor of a GPU family, and only that', () => {

@@ -650,7 +650,7 @@ the update orchestrator through the API — never on a schedule, a push or a pul
 
 - **resolve** — fixes core and conf to one commit each; takes the candidate (a b-tag, by default the newest
   one whose archives are all up) and checks that every archive conf's mirror requires and every CPU archive
-  core installs is there (if not, the run is `incomplete`: upstream is still uploading); computes the pin
+  in the contract is there (if not, the run is `incomplete`: upstream is still uploading); computes the pin
   per platform — the release this core version takes today from conf's `llamacpp-upstream-releases.json`
   — and the live matrix.
 - **surface** — `scripts/engine-surface-diff.mjs`, no model: `-h` against the engine contract
@@ -670,6 +670,12 @@ A test that fails only on the candidate is a `candidate_regression`; one that fa
 `core_failure` (the core's problem, not the candidate's). Only CPU builds run: CUDA, Vulkan, ROCm and
 OpenCL archives are listed under `unverified_assets`. When the candidate is the pin, the pin cells are
 `same-as-pin`.
+
+Upstream [removed the Intel Mac release job](https://github.com/ggml-org/llama.cpp/pull/34402)
+in `e43fe3ba5c`. New candidates such as `b13360` no longer need a `macos-x64` archive. The runtime
+can still select an older Intel build if the release catalog lists an eligible x64 archive. Upstream
+published one for `b13171`, but Atomic Chat's mirror omits Intel Mac builds, so its catalog offers
+no upstream download for Intel Macs.
 
 ### On this machine
 
@@ -743,8 +749,8 @@ run on). `.github/engine-candidate/atomic-prism.json` says how it differs from u
   `test/contract/engine-pin.test.ts`).
 - **No mirror**: core downloads PrismML's archives from the fork itself, so there is no whitelist to
   check, and the release is complete once the CPU archive of every platform the check runs on is up.
-- **The contract** is upstream's: the fork runs the same `llama-server` surface. Its history is read from
-  the fork's `prism` branch.
+- **The contract** shares upstream's `llama-server` checks. PrismML still publishes `macos-x64`, so its
+  config adds that archive to the surface check. History comes from the fork's `prism` branch.
 - **Live** is `test/live/prism.test.ts` on linux-x64, macos-arm64 and windows-x64, candidate and pin, with
   `Ternary-Bonsai-1.7B-PQ2_0.gguf` (463 MB, pinned by revision and sha256, `live_model`): the install gate
   (`--version` names the tag's build), `-h` against the contract, and a load through `atomic-prism` that
