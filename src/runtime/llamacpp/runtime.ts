@@ -75,6 +75,13 @@ import type {
   LocalRuntime,
   RecreateResult,
 } from '../shared/index.js'
+import {
+  matchesSpark,
+  sparkRecipes,
+  SPARK_BACKEND,
+  type SparkOverrides,
+  type SparkLoad,
+} from './rtx-spark.js'
 import { planLlamaArgs } from './args.js'
 import type { LlamacppConfigInput } from './args.js'
 import { parseDeviceOutput } from './devices.js'
@@ -105,7 +112,7 @@ export type { CtxIncreaseResult } from '../shared/index.js'
 
 export interface LoadOptions {
   /** Per-model overrides, canonical keys (the `settings` argument of the extension's `load()`). */
-  overrides?: Partial<LlamacppConfigInput>
+  overrides?: Partial<LlamacppConfigInput> & SparkOverrides
   isEmbedding?: boolean
   /** Use this executable instead of resolving one (CLI `--bin`). */
   exePath?: string
@@ -129,6 +136,8 @@ export interface LoadOptions {
 }
 
 export interface LlamacppRuntimeOptions {
+  sparkHardware?: () => Promise<Parameters<typeof matchesSpark>[0]>
+  installSparkBackend?: (backend: string) => Promise<string>
   selectedLoraPath?: (modelId: string) => Promise<string | undefined>
   selectedDsparkPath?: (modelId: string) => Promise<string | undefined>
   layout: DataLayout
@@ -319,14 +328,50 @@ export class LlamacppRuntime implements LocalRuntime {
     if (existing) return { ...existing.info }
     const inFlight = this.loading.get(modelId)
     if (inFlight) return raceLoadCancel(inFlight, opts.signal)
-    const started = this.enqueueLoad(() => this.loadOnce(modelId, opts), opts.signal).finally(() =>
-      this.loading.delete(modelId)
-    )
+    const candidate =
+      this.provider === 'llamacpp-upstream' &&
+      !opts.exePath &&
+      !opts.modelPath &&
+      !opts.isEmbedding &&
+      this.options.sparkHardware
+        ? sparkRecipes.find((p) => p.id === modelId.replaceAll('\\', '/'))
+        : undefined
+    const start = (spark?: SparkLoad) => {
+      if (opts.overrides?.rtx_spark_recipe && opts.overrides.rtx_spark_recipe !== spark?.profile.recipe)
+        throw new AtomicCoreError(
+          'INVALID_ARGUMENT',
+          'RTX Spark profile unavailable for this model or device.'
+        )
+      return this.enqueueLoad(() => this.loadOnce(modelId, opts, spark), opts.signal)
+    }
+    // An installer takes the same exclusive queue during activation. Install before entering it.
+    const pending = candidate
+      ? raceLoadCancel(
+          (async () => {
+            const doc = await this.options.registry.read(modelId)
+            if (
+              !doc.rtx_spark_recipe ||
+              !this.options.sparkHardware ||
+              !matchesSpark(await this.options.sparkHardware(), candidate)
+            )
+              return undefined
+            if (doc.rtx_spark_recipe !== candidate.recipe || !this.options.installSparkBackend)
+              throw new AtomicCoreError(
+                'INVALID_ARGUMENT',
+                'Unsupported RTX Spark recipe. Update Atomic Chat.'
+              )
+            throwIfLoadCancelled(opts.signal)
+            return { profile: candidate, version: await this.options.installSparkBackend(SPARK_BACKEND) }
+          })(),
+          opts.signal
+        ).then(start)
+      : start()
+    const started = pending.finally(() => this.loading.delete(modelId))
     this.loading.set(modelId, started)
     return started
   }
 
-  private async loadOnce(modelId: string, opts: LoadOptions): Promise<SessionInfo> {
+  private async loadOnce(modelId: string, opts: LoadOptions, spark?: SparkLoad): Promise<SessionInfo> {
     this.assertRunning()
     throwIfLoadCancelled(opts.signal)
     const settings = await this.options.readSettings()
@@ -336,7 +381,8 @@ export class LlamacppRuntime implements LocalRuntime {
     await this.assertCompatible(modelId, opts)
     throwIfLoadCancelled(opts.signal)
     const config: LlamacppConfigInput = { ...settings.config }
-    if (opts.exePath) config.version_backend = opts.versionBackend ?? 'cli/llama-server'
+    if (spark) config.version_backend = spark.version + '/' + SPARK_BACKEND
+    else if (opts.exePath) config.version_backend = opts.versionBackend ?? 'cli/llama-server'
     else {
       const configured = String(config.version_backend ?? '').trim()
       if (configured === '' || configured === 'none') {
@@ -385,6 +431,7 @@ export class LlamacppRuntime implements LocalRuntime {
             modelId,
             config,
             engine: settings.engine,
+            ...(spark ? { spark } : {}),
             overrides,
             ...(opts.modelPath !== undefined ? { modelPath: opts.modelPath } : {}),
             ...(opts.mmprojPath !== undefined ? { mmprojPath: opts.mmprojPath } : {}),
@@ -421,6 +468,7 @@ export class LlamacppRuntime implements LocalRuntime {
       try {
         return await this.spawnWithRetries(plan, opts)
       } catch (error) {
+        if (plan.sparkArgs) throw error
         const fallback = await this.backendFallbackPlan(error, plan, opts, planWith)
         if (!fallback) throw error
         const from = plan.backend
@@ -672,16 +720,18 @@ export class LlamacppRuntime implements LocalRuntime {
   }
 
   private async spawnSession(plan: LoadPlan, opts: LoadOptions): Promise<SessionInfo> {
-    const args = planLlamaArgs(plan.config, {
-      provider: plan.provider,
-      isEmbedding: plan.isEmbedding,
-      modelId: plan.modelId,
-      modelPath: plan.modelPath,
-      port: plan.port,
-      mmprojPath: plan.mmprojPath ?? null,
-      ...(plan.fitCtxCeiling !== undefined ? { fitCtxCeiling: plan.fitCtxCeiling } : {}),
-      ...(plan.cacheRamMiB !== undefined ? { cacheRamMiB: plan.cacheRamMiB } : {}),
-    })
+    const args = plan.sparkArgs
+      ? { argv: [...plan.sparkArgs, '--host', '127.0.0.1', '--port', String(plan.port)] }
+      : planLlamaArgs(plan.config, {
+          provider: plan.provider,
+          isEmbedding: plan.isEmbedding,
+          modelId: plan.modelId,
+          modelPath: plan.modelPath,
+          port: plan.port,
+          mmprojPath: plan.mmprojPath ?? null,
+          ...(plan.fitCtxCeiling !== undefined ? { fitCtxCeiling: plan.fitCtxCeiling } : {}),
+          ...(plan.cacheRamMiB !== undefined ? { cacheRamMiB: plan.cacheRamMiB } : {}),
+        })
     const exeDir = dirname(plan.exePath)
     const { env, cwd } = buildProcessEnv({
       platform: this.platform,
@@ -690,6 +740,9 @@ export class LlamacppRuntime implements LocalRuntime {
       cuda: discoverCudaPaths(nodeCudaProbeEnv(this.platform, this.options.baseEnv ?? process.env)),
       userEnv: plan.env,
     })
+    if (plan.sparkArgs) {
+      for (const key of Object.keys(env)) if (/^(LLAMA_ARG_|GGML_CUDA_)/i.test(key)) delete env[key]
+    }
     const devices = new RuntimeDeviceAccumulator()
     const spawn = this.options.spawn ?? spawnAndAwaitReady
     const apiKey = plan.apiKey
@@ -712,6 +765,7 @@ export class LlamacppRuntime implements LocalRuntime {
           )
         : error
 
+    if (plan.sparkArgs) this.options.log?.('info', `RTX Spark backend ${plan.version}/${plan.backend}`)
     this.options.log?.(
       'info',
       `starting ${win32.basename(plan.exePath)} for ${plan.provider}/${plan.modelId}: ${redactArgs(args.argv).join(' ')}`
@@ -892,6 +946,13 @@ export class LlamacppRuntime implements LocalRuntime {
     this.assertRunning()
     const session = this.sessions.get(modelId)
     if (!session) return { ok: false, reason: 'not-loaded' }
+    if (session.plan.sparkArgs)
+      return {
+        ok: false,
+        reason: 'at_max',
+        current_ctx_len: session.plan.config.ctx_size,
+        max_ctx_len: session.plan.config.ctx_size,
+      }
     if (session.plan.config.fit === true) return { ok: false, reason: 'fit' }
 
     const currentCtxLen = this.getCtxSize(modelId) ?? DEFAULT_CTX_LEN

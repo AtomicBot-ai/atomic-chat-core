@@ -1,3 +1,4 @@
+import { sparkRecipes } from './rtx-spark.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -1869,5 +1870,55 @@ describe('reloads core starts itself keep the model settings', () => {
         '--fit-ctx',
         '16384',
       ])
+  })
+})
+
+describe('RTX Spark runtime', () => {
+  const sparkHardware = async () => ({
+    os_type: 'windows' as const,
+    cpu: { arch: 'arm64' },
+    total_memory: 65536,
+    gpus: [{ vendor: 'NVIDIA' }],
+  })
+  it('leaves an existing installation of the same model alone', async () => {
+    const p = sparkRecipes[1]!
+    await data.writeModel(p.id)
+    const installSparkBackend = vi.fn()
+    const runtime = await makeRuntime({ sparkHardware, installSparkBackend })
+    await runtime.load(p.id)
+    expect(installSparkBackend).not.toHaveBeenCalled()
+  })
+  it('passes only recipe flags and local routing to a fake server, filtering inherited CUDA switches', async () => {
+    const p = sparkRecipes[1]!
+    // Use tiny fixture files without creating sparse multi-GB weights.
+    sparkRecipes[1] = { ...p, weights: [32], mmproj: 4, draft: 3 }
+    try {
+      const dir = await data.writeModel(p.id, {
+        rtx_spark_recipe: p.recipe,
+        mmproj_path: 'llamacpp/models/' + p.id + '/mmproj.gguf',
+      })
+      await writeFile(join(dir, 'mmproj.gguf'), 'proj')
+      await writeFile(join(dir, 'spark-draft.gguf'), 'dft')
+      const spawn = vi.fn(fakeLlamaSpawn())
+      const runtime = await makeRuntime({
+        sparkHardware,
+        installSparkBackend: async () => 'b13171',
+        spawn,
+        baseEnv: { ...process.env, GGML_CUDA_FORCE_MMQ: '1', LLAMA_ARG_PARALLEL: '2' },
+      })
+      const session = await runtime.load(p.id, {
+        overrides: { rtx_spark: { '--ctx-size': '8192', '--temp': '0.6' } },
+      })
+      const spec = spawn.mock.calls[0]![0]
+      expect(spec.args.slice(-4)).toEqual(['--host', '127.0.0.1', '--port', String(session.port)])
+      expect(spec.args[spec.args.indexOf('--ctx-size') + 1]).toBe('8192')
+      expect(spec.args[spec.args.indexOf('--temp') + 1]).toBe('0.6')
+      expect(spec.args).not.toContain('--fit')
+      expect(spec.env).not.toHaveProperty('GGML_CUDA_FORCE_MMQ')
+      expect(spec.env).not.toHaveProperty('LLAMA_ARG_PARALLEL')
+      expect(spec.env).toHaveProperty('LLAMA_API_KEY', session.api_key)
+    } finally {
+      sparkRecipes[1] = p
+    }
   })
 })

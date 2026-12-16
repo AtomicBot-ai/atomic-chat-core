@@ -1,3 +1,7 @@
+import { BackendService, UpstreamReleasesCatalogService } from '../backend/index.js'
+import { sparkRecipes } from '../runtime/llamacpp/rtx-spark.js'
+import { HARNESS_PROBE_INFO } from '../../test/helpers/core-harness.js'
+
 import atomicEngineFixture from '../../test/fixtures/atomic-engine/manifest.json' with { type: 'json' }
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -2990,4 +2994,69 @@ it('exposes Atomic Engine build, compatible shared model and capability routes t
   await expect(
     core.runtime('atomic-engine').load(id, { overrides: { context_length: 100000 } })
   ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+})
+describe('RTX Spark core load', () => {
+  it('ignores candidates and old releases, reuses approved ARM64 CUDA and refuses incomplete weights', async () => {
+    const p = sparkRecipes[1]!
+    const release = (tag: string, validation: 'approved' | 'candidate' = 'approved') => ({
+      tag,
+      min_core_version: '0.0.0',
+      assets: [
+        {
+          name: 'llama-' + tag + '-bin-win-cuda-13.5-arm64.zip',
+          validation,
+          sha256: 'a'.repeat(64),
+          size: 10,
+        },
+      ],
+    })
+    const releases = [release('b12947'), release('b13500', 'candidate')]
+    const catalog = vi
+      .spyOn(UpstreamReleasesCatalogService.prototype, 'catalog')
+      .mockResolvedValue({ source: 'session-cache', catalog: { schema_version: 1, releases } })
+    const installed = vi.spyOn(BackendService.prototype, 'isInstalled').mockResolvedValue(true)
+    try {
+      const core = await createCore({
+        hardware: {
+          probe: async () => ({
+            info: {
+              ...HARNESS_PROBE_INFO,
+              cpu: { ...HARNESS_PROBE_INFO.cpu, arch: 'aarch64' },
+              os_type: 'windows',
+              total_memory: 65536,
+              gpus: [
+                {
+                  name: 'NVIDIA',
+                  vendor: 'NVIDIA',
+                  total_memory: 512,
+                  uuid: 'fixture',
+                  driver_version: '620.91',
+                  nvidia_info: { index: 0, compute_capability: '12.1' },
+                  vulkan_info: null,
+                },
+              ],
+            },
+            warnings: [],
+          }),
+        },
+      })
+      const load = () => core.load('llamacpp-upstream', p.id)
+      await data.writeModel(p.id, { rtx_spark_recipe: p.recipe, mmproj_path: 'mmproj.gguf' })
+      const caps = () =>
+        fetch(core.control.url + '/atomic/v1/models/llamacpp-upstream/' + p.id + '/capabilities', {
+          headers: { authorization: 'Bearer ' + core.controlToken },
+        }).then((r) => r.json())
+      expect(await caps()).toMatchObject({
+        rtxSparkRecipe: p.recipe,
+        contextPlan: { recommendedCtx: 138240 },
+      })
+      await expect(load()).rejects.toThrow(/b12948/)
+      releases.push(release('b13171'), release('b12948'))
+      await expect(load()).rejects.toThrow(/incomplete RTX Spark/)
+      expect(installed).toHaveBeenCalledWith('b13171', 'win-cuda-13.5-arm64')
+    } finally {
+      catalog.mockRestore()
+      installed.mockRestore()
+    }
+  })
 })

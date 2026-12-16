@@ -367,3 +367,4 @@ add a new one that says which record it supersedes.
 - **2026-12-14** — [Run DeepSeek V4.1 in a second Atomic Engine worker](2026-12-14-maya-ds4.md)
 - **2026-12-15** — [Refresh additional Atomic Engine weights from the existing manifest](2026-12-15-atomic-engine-extra-quants.md)
 - **2026-12-15** — [Skip repeat weight hashing on Atomic Engine loads](2026-12-15-atomic-engine-weight-checks.md)
+- **2026-12-16** — [Launch marked RTX Spark installs with NVIDIA recipes](2026-12-16-rtx-spark.md)

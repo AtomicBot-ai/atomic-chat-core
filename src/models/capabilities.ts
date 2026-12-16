@@ -30,6 +30,7 @@ export interface GgufValidation {
 }
 
 export interface ModelCapabilities {
+  rtxSparkRecipe?: string
   modelId: string
   /** `{general.architecture}.context_length` — the ceiling for the context ladder. */
   maxCtxTrain?: number
@@ -52,6 +53,7 @@ export interface ModelCapabilities {
 }
 
 export interface CapabilitiesDeps {
+  sparkContext?: (id: string, recipe: string) => Promise<number | undefined>
   layout: DataLayout
   registry: (provider: LocalProviderId) => ModelRegistry
   /**
@@ -164,6 +166,13 @@ export class ModelCapabilityService {
     const yml = await registry.read(modelId).catch(() => undefined)
     if (!yml) return base
 
+    if (provider === 'llamacpp-upstream' && yml.rtx_spark_recipe) {
+      const ctx = await this.deps.sparkContext?.(modelId, yml.rtx_spark_recipe)
+      if (ctx) {
+        base.rtxSparkRecipe = yml.rtx_spark_recipe
+        base.contextPlan = { recommendedCtx: ctx, maxCtx: ctx, trainedCtx: ctx, basis: 'model' }
+      }
+    }
     const declaredPlan = modelYmlContextPlan(yml)
     if (declaredPlan) base.contextPlan = declaredPlan
     const paths = registry.resolvePaths(yml)
