@@ -22,6 +22,7 @@ import {
   matchesMtpLoadFailure,
   parseGgufShard,
 } from '../../models/index.js'
+import { sparkArguments, SPARK_BACKEND, type SparkOverrides, type SparkLoad } from './rtx-spark.js'
 import { generateApiKey } from '../shared/index.js'
 import type { GpuCards } from '../shared/index.js'
 import { resolveFitCtx, withLlamacppDefaults } from './args.js'
@@ -70,13 +71,14 @@ export interface LlamacppEngineSettings {
 }
 
 export interface LoadPlanInput {
+  spark?: SparkLoad
   provider: LocalProviderId
   modelId: string
   /** The provider's settings (34 keys) already canonicalised, plus per-model defaults. */
   config: LlamacppConfigInput
   engine: LlamacppEngineSettings
   /** Per-model overrides (`settings` argument of `load()`), canonical keys. */
-  overrides?: Partial<LlamacppConfig> | undefined
+  overrides?: (Partial<LlamacppConfig> & SparkOverrides) | undefined
   /** Explicit CLI paths bypass the installed-model registry. */
   modelPath?: string | undefined
   mmprojPath?: string | undefined
@@ -132,6 +134,7 @@ export interface LoadPlanDeps {
 }
 
 export interface LoadPlan {
+  sparkArgs?: string[]
   provider: LocalProviderId
   modelId: string
   version: string
@@ -226,6 +229,61 @@ export async function planLlamaLoad(input: LoadPlanInput, deps: LoadPlanDeps): P
     deps.warn?.(m)
   }
   const { modelId } = input
+  if (input.spark) {
+    const { profile, version } = input.spark
+    if (
+      input.provider !== 'llamacpp-upstream' ||
+      input.isEmbedding ||
+      !/^b\d+$/.test(version) ||
+      Number(version.slice(1)) < 12948
+    )
+      throw new AtomicCoreError('INVALID_ARGUMENT', 'RTX Spark requires upstream CUDA ARM64 b12948 or newer.')
+    const doc = await deps.readModelYml(modelId)
+    if (doc.rtx_spark_recipe !== profile.recipe || profile.id !== modelId.replaceAll('\\', '/'))
+      throw new AtomicCoreError(
+        'INVALID_ARGUMENT',
+        'The installed RTX Spark profile has changed. Reload this model.'
+      )
+    const modelPath = await resolveShardedModelPath(deps.joinData(doc.model_path), deps, warn)
+    const mmprojPath = doc.mmproj_path ? deps.joinData(doc.mmproj_path) : undefined
+    const changes = input.overrides?.rtx_spark
+    const args = await sparkArguments(profile, modelPath, mmprojPath, changes, deps.fileSize)
+    const ready = await deps.ensureBackendReady(SPARK_BACKEND, version)
+    if (ready.backend !== SPARK_BACKEND || ready.version !== version)
+      throw new AtomicCoreError(
+        'BINARY_NOT_FOUND',
+        'RTX Spark requires ' +
+          version +
+          '/' +
+          SPARK_BACKEND +
+          '. Check the NVIDIA driver and CUDA installation.'
+      )
+    const port = await deps.randomPort()
+    const apiKey = generateApiKey(modelId, port, deps.apiSecret)
+    const config = withLlamacppDefaults({
+      ...input.config,
+      version_backend: version + '/' + SPARK_BACKEND,
+      ctx_size: args.ctx,
+      fit: args.fit,
+      n_gpu_layers: args.layers,
+    })
+    return {
+      ...ready,
+      provider: input.provider,
+      modelId,
+      modelPath,
+      mmprojPath,
+      config,
+      sparkArgs: args.argv,
+      port,
+      apiKey,
+      env: { LLAMA_API_KEY: apiKey },
+      isEmbedding: false,
+      timeoutSecs: input.timeoutSecs ?? modelLoadReadyTimeoutSecs(input.engine.timeout),
+      maxCtxTrain: undefined,
+      warnings,
+    }
+  }
 
   // 2. settings merge (per-model overrides win; a model's `fit_ctx` only when it names a window)
   const cfg = withLlamacppDefaults({ ...input.config, ...(input.overrides ?? {}) } as LlamacppConfigInput)
@@ -537,6 +595,7 @@ export function nextRetry(
   plan: LoadPlan,
   transcriptionModelId?: string
 ): RetryPlan | undefined {
+  if (plan.sparkArgs) return undefined
   const code = (error as { code?: unknown } | undefined)?.code
   if (
     plan.mmprojPath &&

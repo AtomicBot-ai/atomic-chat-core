@@ -4,6 +4,7 @@
  * Ported from: args.rs, error.rs, runtime_device.rs, device.rs, commands.rs:594 (probe),
  * index.ts:4489-5249 (load plan). See PLAN.md §3.2.
  */
+export * from './rtx-spark.js'
 export * from './args.js'
 export * from './errors.js'
 export * from './runtime-device.js'

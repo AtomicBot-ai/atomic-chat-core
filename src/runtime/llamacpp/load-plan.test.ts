@@ -1,3 +1,5 @@
+import { sparkRecipes } from './rtx-spark.js'
+
 import { describe, expect, it, vi } from 'vitest'
 import type { ModelYmlDocument } from '../../models/index.js'
 import { generateApiKey } from '../shared/index.js'
@@ -1099,5 +1101,34 @@ describe('installed DSpark head', () => {
     await expect(
       planLlamaLoad(input(), { ...data, backendSupportsDsparkSpec: async () => false })
     ).rejects.toThrow(/Update the upstream engine/)
+  })
+})
+describe('RTX Spark load plan', () => {
+  it('keeps global flags, env and retry heuristics out of the recipe', async () => {
+    const profile = sparkRecipes[1]!
+    const request = {
+      ...input({ fit: true, ctx_size: 42 }, { llamacpp_env: 'GGML_CUDA_FORCE_MMQ=1' }),
+      spark: { profile, version: 'b13171' },
+      modelId: profile.id,
+    }
+    const local = deps({
+      readModelYml: async () => yml({ rtx_spark_recipe: profile.recipe, mmproj_path: 'mmproj.gguf' }),
+      fileSize: async (name) =>
+        name.endsWith('mmproj.gguf')
+          ? profile.mmproj
+          : name.endsWith('spark-draft.gguf')
+            ? profile.draft
+            : profile.weights[0],
+    })
+    const plan = await planLlamaLoad(request, local)
+    expect(plan.backend).toBe('win-cuda-13.5-arm64')
+    expect(plan.config.ctx_size).toBe(138240)
+    expect(plan.env).toEqual({ LLAMA_API_KEY: plan.apiKey })
+    expect(plan.sparkArgs).not.toContain('--fit')
+    expect(nextRetry(new Error('out of memory'), plan)).toBeUndefined()
+    await expect(planLlamaLoad({ ...request, spark: { profile, version: 'b12947' } }, local)).rejects.toThrow(
+      /b12948/
+    )
+    await expect(planLlamaLoad(request, deps())).rejects.toThrow(/profile has changed/)
   })
 })

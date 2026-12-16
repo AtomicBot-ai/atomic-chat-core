@@ -51,7 +51,13 @@ import {
   ModelRegistry,
   modelYmlContextPlan,
 } from '../models/index.js'
-import { LlamacppRuntime, ggufContextPlanner, processPackDirs } from '../runtime/llamacpp/index.js'
+import {
+  matchesSpark,
+  sparkRecipes,
+  LlamacppRuntime,
+  ggufContextPlanner,
+  processPackDirs,
+} from '../runtime/llamacpp/index.js'
 import { ExternalSessions } from '../runtime/index.js'
 import type { LocalRuntime } from '../runtime/index.js'
 import { FoundationModelsRuntime } from '../runtime/foundation-models/index.js'
@@ -107,6 +113,8 @@ import {
   TurboquantCatalogService,
   UpstreamReleasesCatalogService,
   upstreamManifestForTag,
+  upstreamRemoteBackends,
+  upstreamTagBuild,
   llamaBackendFallback,
   OptimalBackendStore,
   ensureBackend,
@@ -358,6 +366,25 @@ export async function createAtomicCore(
       new LlamacppRuntime({
         layout,
         registry: registries.get(provider) as ModelRegistry,
+        sparkHardware: async () => (await hardware.info()).info,
+        installSparkBackend: async (backend) => {
+          const { catalog } = await upstreamCatalog.catalog()
+          const target = upstreamRemoteBackends(
+            catalog,
+            { coreVersion: CORE_VERSION, allowCandidates: false },
+            'windows',
+            'arm64'
+          ).find((item) => item.backend === backend && (upstreamTagBuild(item.version) ?? 0) >= 12948)
+          if (!target)
+            throw new AtomicCoreError(
+              'BINARY_NOT_FOUND',
+              'No approved RTX Spark CUDA ARM64 build (b12948 or newer) is available.'
+            )
+          const service = backendService(provider)
+          if (!(await service.isInstalled(target.version, backend)))
+            await service.install(target.version, backend, { taskId: 'rtx-spark-' + target.version })
+          return target.version
+        },
         selectedLoraPath: (id) => loras.resolve('chat', id),
         selectedDsparkPath: (id) => drafters.resolve(id),
         instanceId: lock.instanceId,
@@ -686,6 +713,12 @@ export async function createAtomicCore(
       emitter.emit('backend:optimal-changed', { provider, ...state })
     })
     const capabilities = new ModelCapabilityService({
+      sparkContext: async (id, recipe) => {
+        const profile = sparkRecipes.find((p) => p.id === id.replaceAll('\\', '/') && p.recipe === recipe)
+        if (profile && matchesSpark((await hardware.info()).info, profile))
+          return Number(profile.flags['--ctx-size'])
+        return undefined
+      },
       layout,
       registry: (provider) => registries.get(provider) as ModelRegistry,
       // The default window of a GGUF that is not loaded, on the hardware probe's facts (context plan).

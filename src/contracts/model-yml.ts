@@ -20,6 +20,8 @@ export type ImportedModelSource =
 export interface ModelYml {
   /** Relative to the data folder, or absolute. Required. */
   model_path: string
+  /** Written only after the complete RTX Spark download is verified. */
+  rtx_spark_recipe?: string
   mmproj_path?: string
   name: string
   size_bytes: number
