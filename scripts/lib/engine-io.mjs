@@ -51,6 +51,8 @@ export function engineConfig(engine) {
  */
 export function engineContract(config) {
   const contract = JSON.parse(readFileSync(join(ROOT, config.contract), 'utf8'))
+  // A fork can keep shipping an archive that upstream retired.
+  if (config.extra_core_backends) contract.assets.core_backends.push(...config.extra_core_backends)
   return { ...contract, engine: config.engine, upstream: { ...contract.upstream, ...config.upstream } }
 }
 

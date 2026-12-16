@@ -1626,12 +1626,6 @@
         "asset": "llama-{tag}-bin-ubuntu-cuda-13\\.\\d+-arm64\\.tar\\.gz"
       },
       {
-        "platform": "macos-x64",
-        "backend": "macos-x64",
-        "cpu": true,
-        "asset": "llama-{tag}-bin-macos-x64\\.tar\\.gz"
-      },
-      {
         "platform": "macos-arm64",
         "backend": "macos-arm64",
         "cpu": true,

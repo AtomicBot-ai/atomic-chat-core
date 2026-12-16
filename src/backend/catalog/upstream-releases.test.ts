@@ -199,6 +199,23 @@ describe('upstreamRemoteBackends', () => {
     })
   })
 
+  it('offers Intel Macs an older build only when the catalog lists its x64 archive', () => {
+    const latest = release('b13360', [asset('b13360', 'macos-arm64.tar.gz')])
+    const older = release('b13171', [asset('b13171', 'macos-arm64.tar.gz')])
+    expect(upstreamRemoteBackends(catalog(latest, older), OFFER, 'macos', 'x64')).toEqual([])
+
+    const withIntel = catalog(
+      latest,
+      release('b13171', [...older.assets, asset('b13171', 'macos-x64.tar.gz')])
+    )
+    expect(upstreamRemoteBackends(withIntel, OFFER, 'macos', 'x64')).toEqual([
+      { version: 'b13171', backend: 'macos-x64', order: 0 },
+    ])
+    expect(upstreamRemoteBackends(withIntel, OFFER, 'macos', 'arm64')).toEqual([
+      { version: 'b13360', backend: 'macos-arm64', order: 0 },
+    ])
+  })
+
   it('applies the platform filter of the legacy parser', () => {
     expect(upstreamRemoteBackends(list, OFFER, 'macos', 'arm64')).toEqual([
       { version: 'b11500', backend: 'macos-arm64', order: 0 },
