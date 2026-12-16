@@ -438,7 +438,10 @@ On the loopback control listener, `GET /atomic/v1/loras/import-models?format=ggu
 The response includes `supported_host`, compatible quant IDs in `quants`, and matching
 installed `models` with file path, size, context limit and per-quant capabilities.
 The engine-build, settings, session and download cancellation APIs use `atomic-engine`.
-Core checks all GGUF shard digests before load. The native stdio adapter serves text chat,
+A cached `extra_weight_layouts` entry adds a complete ordered set of weight pins to
+an existing Qwen4 ID for the exact installed release and target. Discovery checks
+part counts, sizes and the recorded first digest when present for these IDs.
+Core checks all GGUF shard digests against one complete set before load. The native stdio adapter serves text chat,
 streaming, reasoning and qualified tool calls through the authenticated core session. Selecting Atomic Engine for a public model ID
 requires an Atomic Engine session. An empty release manifest offers no installation.
 

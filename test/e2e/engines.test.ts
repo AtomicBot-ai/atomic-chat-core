@@ -22,6 +22,8 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { c as tarCreate } from 'tar'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { gguf as atomicGguf } from '../fixtures/atomic-engine/tokenizer.js'
+import atomicFixture from '../fixtures/atomic-engine/manifest.json' with { type: 'json' }
 import { startBackendInstallFixture } from '../helpers/backend-install-e2e.js'
 import type { InstallFixture } from '../helpers/backend-install-e2e.js'
 import * as core from '../helpers/compiled-core.js'
@@ -928,6 +930,92 @@ describe.skipIf(!existsSync(BIN) || !POSIX)('audio.cpp through /engines', () => 
     }
   }, 120_000)
 })
+
+it.skipIf(!existsSync(BIN) || process.platform !== 'darwin' || process.arch !== 'arm64')(
+  'keeps single-layout checks and enables verified split GGUFs after a manifest refresh',
+  async () => {
+    const manifest = structuredClone(atomicFixture)
+    const release = manifest.releases[0]!
+    const variant = release.variants[0]!
+    const quant = variant.quants[0]!
+    quant.weights[0]!.sha256 = createHash('sha256').update(atomicGguf).digest('hex')
+    quant.weights[0]!.size = atomicGguf.length
+    const dir = join(dataFolder, 'atomic-engine', 'backends', release.tag, variant.target)
+    await mkdir(join(dir, 'native'), { recursive: true })
+    await writeFile(join(dir, '.atomic-owned'), 'atomic-chat\n')
+    await writeFile(join(dir, 'install.json'), JSON.stringify({ release, installed_at: 1 }))
+    const worker = fileURLToPath(new URL('../fixtures/atomic-engine/native.cjs', import.meta.url))
+    await writeFile(
+      join(dir, variant.executable),
+      '#!/usr/bin/env node\n' + (await readFile(worker, 'utf8')),
+      {
+        mode: 0o755,
+      }
+    )
+    const file = join(dataFolder, 'atomic-engine.json')
+    await writeFile(file, JSON.stringify(manifest))
+    const path = 'llamacpp/models/' + quant.model_id
+    await mkdir(join(dataFolder, path), { recursive: true })
+    const weights = join(dataFolder, path, 'model.gguf')
+    await writeFile(weights, atomicGguf)
+    await writeFile(
+      join(dataFolder, path, 'model.yml'),
+      `model_path: ${path}/model.gguf\nname: Fixture\nsize_bytes: ${atomicGguf.length}\n`
+    )
+    const { ready } = await core.startDaemon(dataFolder, daemons, [], {
+      ATOMIC_ENGINE_MANIFEST_URL: pathToFileURL(file).href,
+    })
+    const route = '/models/atomic-engine/' + quant.model_id
+    const load = await send(ready, 'POST', route + '/load', {})
+    expect(load.status, await load.clone().text()).toBe(200)
+    expect((await send(ready, 'POST', route + '/unload', {})).status).toBe(200)
+    await writeFile(weights, atomicGguf.subarray(1))
+    const truncated = await send(ready, 'POST', route + '/load', {})
+    expect(await truncated.json()).toMatchObject({ error: { code: 'MODEL_INCOMPATIBLE' } })
+
+    // A cached layout can enable a split download already present under the original ID.
+    const first = 'model-00001-of-00002.gguf'
+    const second = join(dataFolder, path, 'model-00002-of-00002.gguf')
+    await writeFile(join(dataFolder, path, first), atomicGguf)
+    await writeFile(second, 'part')
+    await writeFile(
+      join(dataFolder, path, 'model.yml'),
+      `model_path: ${path}/${first}\nname: Fixture\nsize_bytes: ${atomicGguf.length + 4}\n`
+    )
+    const check = async () =>
+      (await send(ready, 'POST', '/models/atomic-engine/check', { model_id: quant.model_id })).json()
+    expect(await check()).toMatchObject({ models: [] })
+    const layout = {
+      tag: release.tag,
+      targets: [variant.target],
+      model_id: quant.model_id,
+      weights: [atomicGguf, Buffer.from('part')].map((bytes) => ({
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      })),
+    }
+    const refresh = async (extra_weight_layouts: (typeof layout)[]) => {
+      await writeFile(file, JSON.stringify({ ...manifest, extra_weight_layouts }))
+      expect(
+        (await send(ready, 'POST', '/engine-builds/atomic-engine/catalog', { force: true })).status
+      ).toBe(200)
+    }
+    await refresh([layout])
+    expect(await check()).toMatchObject({
+      models: [{ id: quant.model_id, sizeBytes: atomicGguf.length + 4 }],
+      quants: [quant.model_id],
+    })
+    expect((await send(ready, 'POST', route + '/load', {})).status).toBe(200)
+    expect((await send(ready, 'POST', route + '/unload', {})).status).toBe(200)
+    await writeFile(second, 'oops')
+    expect(await (await send(ready, 'POST', route + '/load', {})).json()).toMatchObject({
+      error: { code: 'MODEL_INCOMPATIBLE' },
+    })
+    await refresh([])
+    expect(await check()).toMatchObject({ models: [] })
+    expect(JSON.parse(await readFile(join(dir, 'install.json'), 'utf8')).release).toEqual(release)
+  }
+)
 
 it('exposes an unpublished Atomic Engine manifest and refuses a GGUF load without an engine', async () => {
   const manifest = join(dataFolder, 'atomic-engine.json')

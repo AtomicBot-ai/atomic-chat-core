@@ -195,6 +195,10 @@ On physical Radeon 860M / gfx1152 under Arch, the compiled atc embedding this co
 
 ### Atomic Engine
 
+The [compiled Core scenario](../test/e2e/engines.test.ts) checks loading a single
+GGUF, enabling a split GGUF after catalog refresh, rejecting a same-size
+replacement and withdrawing the layout without changing the Metal install.
+
 **DeepSeek V4.1 via Maya — Partial.** Linux development builds on RTX 5090
 served 1214 AD-MXFP4 and GSQ-RCO IQ1_M and IQ2_XXS through the compiled Core.
 The [live cases](../test/live/atomic-maya.mjs) cover greedy output, streamed

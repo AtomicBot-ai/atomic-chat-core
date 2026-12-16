@@ -11,6 +11,8 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-16** — [Accept complete Atomic Engine weight layouts](2026-12-16-atomic-engine-weight-layouts.md)
+
 - **2026-12-11** — [Select MLX builds by core version](2026-12-11-select-mlx-builds-by-core-version.md)
 
 - **2026-12-10** — [Cancel Splash source removal before authorization](2026-12-10-cancel-splash-source-removal-before-authorization.md)

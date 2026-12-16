@@ -370,3 +370,84 @@ done
     }
   }
 )
+
+const pinBytes = (text: string) => ({
+  size: Buffer.byteLength(text),
+  sha256: createHash('sha256').update(text).digest('hex'),
+})
+const firstPart = 'llamacpp/models/' + id + '/q-00001-of-00002.gguf'
+const secondPart = firstPart.replace('00001-of', '00002-of')
+
+async function withLayouts() {
+  const native = vi.fn(() => {
+    throw new Error('captured launch')
+  })
+  const result = await setup({
+    native,
+    build: async () => ({
+      tag: release.tag,
+      backend_id: variant.target,
+      origin: 'downloaded',
+      dir: 'fixture',
+      installed_at_ms: 0,
+      published_at: null,
+      atomicVariant: {
+        ...variant,
+        quants: [
+          {
+            ...variant.quants[0]!,
+            weights: [pinBytes('single')],
+            alternativeWeights: [
+              [pinBytes('old'), pinBytes('left')],
+              [pinBytes('new'), pinBytes('next')],
+            ],
+          },
+        ],
+      },
+    }),
+  })
+  return { ...result, native }
+}
+
+it.each([
+  ['old', 'left', undefined],
+  ['new', 'next', pinBytes('new').sha256],
+] as const)('discovers and launches a complete %s split under the same ID', async (first, last, digest) => {
+  const { data, check, runtime, native } = await withLayouts()
+  try {
+    await data.writeModel(
+      id,
+      { model_path: firstPart, ...(digest ? { model_sha256: digest } : {}) },
+      { ggufBytes: Buffer.from(first) }
+    )
+    expect((await check({})).models).toEqual([])
+    await writeFile(resolve(data.root, secondPart), last)
+    const result = await check({})
+    expect(result.quants).toEqual([id])
+    expect(result.models).toMatchObject([{ id, sizeBytes: 7 }])
+    await expect(runtime.load(id)).rejects.toThrow('captured launch')
+    expect(native.mock.calls[0]).toContainEqual(
+      expect.arrayContaining(['--model', resolve(data.root, firstPart)])
+    )
+    await writeFile(resolve(data.root, secondPart), first === 'old' ? 'next' : 'left')
+    await expect(runtime.load(id)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
+    expect(native).toHaveBeenCalledTimes(1)
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})
+
+it('keeps the original single-file layout and rejects a same-size replacement', async () => {
+  const { data, runtime, native } = await withLayouts()
+  try {
+    const dir = await data.writeModel(id, {}, { ggufBytes: Buffer.from('single') })
+    await expect(runtime.load(id)).rejects.toThrow('captured launch')
+    await writeFile(resolve(dir, 'model.gguf'), 'broken')
+    await expect(runtime.load(id)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
+    expect(native).toHaveBeenCalledTimes(1)
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})

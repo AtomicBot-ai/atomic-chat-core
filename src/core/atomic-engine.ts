@@ -6,7 +6,13 @@ import { contextLengthExceededError } from '../server/public/index.js'
 import { AtomicCoreError } from '../contracts/index.js'
 import { sha256File } from '../downloads/index.js'
 import type { DataLayout } from '../config/index.js'
-import { atomicDevice, type AtomicFilePin, type AtomicVariant, type Build } from '../engine-builds/index.js'
+import {
+  atomicDevice,
+  type AtomicFilePin,
+  type AtomicQuant,
+  type AtomicVariant,
+  type Build,
+} from '../engine-builds/index.js'
 import { ModelRegistry, ggufShardSetPaths } from '../models/index.js'
 import type { ModelEntry } from '../models/index.js'
 import { nativeLibraryEnv, type EmitFn, type GpuClaimHook } from '../runtime/shared/index.js'
@@ -37,6 +43,10 @@ interface Options {
 const incompatible = (message: string): never => {
   throw new AtomicCoreError('MODEL_INCOMPATIBLE', message)
 }
+function weightSets(q: AtomicQuant) {
+  return [q.weights, ...(q.alternativeWeights ?? [])]
+}
+
 function quantFor(v: AtomicVariant, entry: ModelEntry) {
   // Different expert quantizations can share a tokenizer-only first shard.
   const exact = v.quants.find((q) => q.model_id === entry.id)
@@ -44,7 +54,8 @@ function quantFor(v: AtomicVariant, entry: ModelEntry) {
   const byName = entry.id.includes('/') ? [] : v.quants.filter((q) => q.model_id.endsWith('/' + entry.id))
   if (byName.length === 1) return byName[0]
   if (!entry.yml.model_sha256) return
-  const byDigest = v.quants.filter((q) => q.weights[0]?.sha256 === entry.yml.model_sha256)
+  const digest = entry.yml.model_sha256.toLowerCase()
+  const byDigest = v.quants.filter((q) => weightSets(q).some((set) => set[0]?.sha256 === digest))
   return byDigest.length === 1 ? byDigest[0] : undefined
 }
 
@@ -84,7 +95,7 @@ function contextPlan(
 export function wireAtomicEngine(o: Options) {
   const registry = new ModelRegistry(o.layout, 'atomic-engine')
   const verified = new Map<string, string>()
-  async function checkFile(
+  async function matchingPins(
     path: string,
     pins: AtomicFilePin[],
     verify: boolean,
@@ -92,17 +103,19 @@ export function wireAtomicEngine(o: Options) {
     large = false
   ) {
     const s = await stat(path, { bigint: true }).catch(() => undefined)
-    if (!s?.isFile()) return false
+    if (!s?.isFile()) return []
     const candidates = pins.filter((p) => BigInt(p.size) === s.size)
-    if (!candidates.length || !verify) return candidates.length > 0
+    if (!candidates.length || !verify) return candidates
     const key = [s.dev, s.ino, s.ctimeNs, s.mtimeNs, s.size].join(':')
-    if (!candidates.some((p) => verified.get(path) === key + ':' + p.sha256)) {
-      // Avoid millions of small reads on a cold DeepSeek load.
+    const cached = verified.get(path)
+    if (!cached?.startsWith(key + ':')) {
       const digest = await sha256File(path, signal, large ? 4 * 1024 * 1024 : undefined)
-      if (!candidates.some((p) => p.sha256 === digest)) return false
       verified.set(path, key + ':' + digest)
     }
-    return true
+    return candidates.filter((p) => verified.get(path) === key + ':' + p.sha256)
+  }
+  async function checkFile(...args: Parameters<typeof matchingPins>) {
+    return (await matchingPins(...args)).length > 0
   }
   async function describe(
     v: AtomicVariant,
@@ -149,7 +162,12 @@ export function wireAtomicEngine(o: Options) {
         }
       }
     }
-    if (shards.length !== q.weights.length) return
+    const recorded = entry.yml.model_sha256?.toLowerCase()
+    let sets = weightSets(q).filter(
+      (set) =>
+        set.length === shards.length && (!q.alternativeWeights || !recorded || set[0]?.sha256 === recorded)
+    )
+    if (!sets.length) return
     if (verify && maya) {
       if (options.dspark === true && !inputs.dspark)
         return incompatible('Missing or incompatible DSpark GGUF.')
@@ -158,16 +176,26 @@ export function wireAtomicEngine(o: Options) {
     }
     for (const [i, path] of shards.entries()) {
       if (verify && maya) o.log?.('info', 'Checking Maya GGUF ' + (i + 1) + '/' + shards.length)
-      if (!(await checkFile(path, [q.weights[i]!], verify, signal, maya))) return
+      // Each surviving set must match the entire prefix, even when revisions share a shard.
+      const matches = await matchingPins(
+        path,
+        sets.map((set) => set[i]!),
+        verify,
+        signal,
+        maya || !!q.alternativeWeights
+      )
+      sets = sets.filter((set) => matches.includes(set[i]!))
+      if (!sets.length) return
     }
+    const weights = sets[0]!
     return {
       ...(maya ? { runtime: q.runtime, inputs } : {}),
       id: entry.id,
       name: entry.yml.name,
       path: shards[0]!,
-      sizeBytes: [...q.weights, ...(q.engram ?? [])].reduce((sum, p) => sum + p.size, 0),
+      sizeBytes: [...weights, ...(q.engram ?? [])].reduce((sum, p) => sum + p.size, 0),
       contextLength: q.context_length,
-      contextPlan: contextPlan(device, q, mtp && q.mtp),
+      contextPlan: contextPlan(device, { ...q, weights }, mtp && q.mtp),
       capabilities: {
         chat: true as const,
         tools: q.tools,

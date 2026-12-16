@@ -40,6 +40,8 @@ export interface AtomicQuant {
   model_repo: string
   model_id: string
   weights: AtomicFilePin[]
+  /** Only on the active build. Each entry is one complete, ordered set of files. */
+  alternativeWeights?: AtomicFilePin[][]
   context_length: number
   resident_weight_bytes?: number
   tools: boolean
@@ -67,6 +69,7 @@ export interface AtomicRelease {
 export interface AtomicManifest {
   schema_version: 1
   releases: AtomicRelease[]
+  extra_weight_layouts?: { tag: string; targets: string[]; model_id: string; weights: AtomicFilePin[] }[]
 }
 
 function pin(v: unknown): v is AtomicFilePin {
@@ -97,6 +100,7 @@ function validQuant(q: unknown, maya: boolean) {
     typeof q.model_repo === 'string' &&
     modelId.test(q.model_repo) &&
     !('structured_output' in q) &&
+    !('alternativeWeights' in q) &&
     (q.runtime === 'maya-ds4'
       ? maya &&
         q.mtp === false &&
@@ -199,7 +203,46 @@ export function parseAtomicManifest(raw: unknown): AtomicManifest {
     })
   }
   releases.sort((a, b) => compareVersion(b.tag, a.tag))
-  return { schema_version: 1, releases }
+  const manifest: AtomicManifest = { schema_version: 1, releases }
+  if (raw.extra_weight_layouts !== undefined) {
+    if (!Array.isArray(raw.extra_weight_layouts)) throw new Error('Invalid Atomic Engine weight layouts.')
+    manifest.extra_weight_layouts = []
+    const seen = new Set<string>()
+    for (const layout of raw.extra_weight_layouts) {
+      if (!record(layout) || typeof layout.tag !== 'string' || !tags.has(layout.tag))
+        throw new Error('Unknown Atomic Engine release for weight layout.')
+      const release = releases.find((r) => r.tag === layout.tag)
+      if (!release) continue
+      const { tag, targets, model_id, weights } = layout
+      if (
+        typeof model_id !== 'string' ||
+        !Array.isArray(targets) ||
+        !targets.length ||
+        new Set(targets).size !== targets.length ||
+        !Array.isArray(weights) ||
+        !weights.length ||
+        !weights.every(pin)
+      )
+        throw new Error('Invalid Atomic Engine weight layout.')
+      for (const target of targets) {
+        const variant = release.variants.find((v) => v.target === target)
+        const quant = variant?.quants.find((q) => q.model_id === model_id)
+        const digests = weights.map((p) => p.sha256).join(',')
+        const key = [tag, target, model_id, digests].join('/')
+        if (
+          !quant ||
+          quant.runtime ||
+          !validQuant({ ...quant, weights }, false) ||
+          quant.weights.map((p) => p.sha256).join(',') === digests ||
+          seen.has(key)
+        )
+          throw new Error('Invalid or conflicting Atomic Engine weight layout.')
+        seen.add(key)
+      }
+      manifest.extra_weight_layouts.push({ tag, targets, model_id, weights })
+    }
+  }
+  return manifest
 }
 function compareVersion(a: string, b: string) {
   const x = a.match(/\d+/g)?.map(Number) ?? [],
