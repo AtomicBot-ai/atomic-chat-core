@@ -4,8 +4,15 @@ import { dirname, join } from 'node:path'
 import { freemem } from 'node:os'
 import { contextLengthExceededError } from '../server/public/index.js'
 import { AtomicCoreError } from '../contracts/index.js'
+import { sha256File } from '../downloads/index.js'
 import type { DataLayout } from '../config/index.js'
-import { atomicDevice, type AtomicFilePin, type AtomicVariant, type Build } from '../engine-builds/index.js'
+import {
+  atomicDevice,
+  type AtomicFilePin,
+  type AtomicQuant,
+  type AtomicVariant,
+  type Build,
+} from '../engine-builds/index.js'
 import { ModelRegistry, ggufShardSetPaths } from '../models/index.js'
 import type { ModelEntry } from '../models/index.js'
 import { nativeLibraryEnv, type EmitFn, type GpuClaimHook } from '../runtime/shared/index.js'
@@ -36,6 +43,10 @@ interface Options {
 const incompatible = (message: string): never => {
   throw new AtomicCoreError('MODEL_INCOMPATIBLE', message)
 }
+function weightSets(q: AtomicQuant) {
+  return [q.weights, ...(q.alternativeWeights ?? [])]
+}
+
 function quantFor(v: AtomicVariant, entry: ModelEntry) {
   // Different expert quantizations can share a tokenizer-only first shard.
   const exact = v.quants.find((q) => q.model_id === entry.id)
@@ -43,7 +54,8 @@ function quantFor(v: AtomicVariant, entry: ModelEntry) {
   const byName = entry.id.includes('/') ? [] : v.quants.filter((q) => q.model_id.endsWith('/' + entry.id))
   if (byName.length === 1) return byName[0]
   if (!entry.yml.model_sha256) return
-  const byDigest = v.quants.filter((q) => q.weights[0]?.sha256 === entry.yml.model_sha256?.toLowerCase())
+  const digest = entry.yml.model_sha256.toLowerCase()
+  const byDigest = v.quants.filter((q) => weightSets(q).some((set) => set[0]?.sha256 === digest))
   return byDigest.length === 1 ? byDigest[0] : undefined
 }
 
@@ -80,7 +92,7 @@ function contextPlan(
   })!
 }
 
-// Integrity is checked at download. Loading should not stream every shard through SHA-256 again.
+// The downloader verifies companion files.
 async function matchesFile(path: string, pin: AtomicFilePin, recordedSha256?: string) {
   if (recordedSha256 && recordedSha256.toLowerCase() !== pin.sha256) return false
   const info = await stat(path).catch(() => undefined)
@@ -89,11 +101,42 @@ async function matchesFile(path: string, pin: AtomicFilePin, recordedSha256?: st
 
 export function wireAtomicEngine(o: Options) {
   const registry = new ModelRegistry(o.layout, 'atomic-engine')
+  // Multiple revisions can have identical file sizes. Hash once per unchanged file on load,
+  // never during Hub discovery. Keep whole layouts together even when revisions share a shard.
+  const verified = new Map<string, { identity: string; digest: string }>()
+  async function matchWeights(q: AtomicQuant, paths: string[], recorded?: string, signal?: AbortSignal) {
+    let sets = weightSets(q).filter(
+      (set) => set.length === paths.length && (!recorded || set[0]?.sha256 === recorded.toLowerCase())
+    )
+    if (!sets.length) return
+    const identities: string[] = []
+    for (const [i, path] of paths.entries()) {
+      const info = await stat(path, { bigint: true }).catch(() => undefined)
+      if (!info?.isFile()) return
+      sets = sets.filter((set) => set[i]!.size === Number(info.size))
+      if (!sets.length) return
+      identities.push([info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':'))
+    }
+    if (!q.alternativeWeights || !signal) return sets[0]
+    for (const [i, path] of paths.entries()) {
+      signal.throwIfAborted()
+      const identity = identities[i]!
+      const cached = verified.get(path)
+      const digest =
+        cached?.identity === identity ? cached.digest : await sha256File(path, signal, 4 * 1024 * 1024)
+      sets = sets.filter((set) => set[i]!.sha256 === digest)
+      if (!sets.length) return
+      verified.set(path, { identity, digest })
+    }
+    return sets[0]
+  }
+
   async function describe(
     v: AtomicVariant,
     entry: ModelEntry,
     device: StrataHostFacts['devices'][number],
-    mtp: boolean
+    mtp: boolean,
+    signal?: AbortSignal
   ) {
     const q = quantFor(v, entry)
     if (!q || entry.yml.embedding) return
@@ -123,18 +166,16 @@ export function wireAtomicEngine(o: Options) {
         if (await matchesFile(path, draft)) inputs.dspark = path
       }
     }
-    if (shards.length !== q.weights.length) return
-    for (const [i, path] of shards.entries()) {
-      if (!(await matchesFile(path, q.weights[i]!, i === 0 ? entry.yml.model_sha256 : undefined))) return
-    }
+    const weights = await matchWeights(q, shards, entry.yml.model_sha256, signal)
+    if (!weights) return
     return {
       ...(maya ? { runtime: q.runtime, inputs } : {}),
       id: entry.id,
       name: entry.yml.name,
       path: shards[0]!,
-      sizeBytes: [...q.weights, ...(q.engram ?? [])].reduce((sum, p) => sum + p.size, 0),
+      sizeBytes: [...weights, ...(q.engram ?? [])].reduce((sum, p) => sum + p.size, 0),
       contextLength: q.context_length,
-      contextPlan: contextPlan(device, q, mtp && q.mtp),
+      contextPlan: contextPlan(device, { ...q, weights }, mtp && q.mtp),
       capabilities: {
         chat: true as const,
         tools: q.tools,
@@ -199,7 +240,7 @@ export function wireAtomicEngine(o: Options) {
       const requested = parseMayaSettings(opts.overrides ?? {}, true)
       if (!settings.dspark && (requested.dspark_conf !== undefined || requested.dspark_vram !== undefined))
         throw new AtomicCoreError('INVALID_ARGUMENT', 'DSpark tuning requires DSpark to be enabled.')
-      const model = await describe(v, await registry.get(modelId), device, settings.mtp !== false)
+      const model = await describe(v, await registry.get(modelId), device, settings.mtp !== false, signal)
       signal.throwIfAborted()
       if (!model) return incompatible('The GGUF files do not match a supported Atomic Engine quantization.')
       const configured = Number(settings.context_length ?? 0)

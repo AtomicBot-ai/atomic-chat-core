@@ -440,7 +440,11 @@ installed `models` with file path, size, context limit and per-quant capabilitie
 The engine-build, settings, session and download cancellation APIs use `atomic-engine`.
 Discovery and load both check the selected quant, shard count, regular files and
 sizes against the manifest. Core compares a recorded model digest with the first
-weight pin when available. It does not recompute file digests at load time. The native stdio adapter serves text chat,
+weight pin when available. A cached `extra_weight_layouts` entry adds one ordered set of
+weight pins to an existing Qwen4 ID for the exact installed release and target.
+For IDs with alternatives, loading verifies every SHA-256 against one complete set
+and reuses digests for unchanged files within the owner process. Other IDs keep
+the download-time verification policy. The native stdio adapter serves text chat,
 streaming, reasoning and qualified tool calls through the authenticated core session. Selecting Atomic Engine for a public model ID
 requires an Atomic Engine session. An empty release manifest offers no installation.
 

@@ -2515,17 +2515,32 @@ it.each(['linux', 'windows'])(
     const cached = h.manifests['atomic-engine']
     const active = async () => (await h.service.activeBuild('atomic-engine'))?.atomicVariant?.quants
     expect(await active()).toEqual(metal.quants)
+    const weights = [{ size: 12, sha256: 'd'.repeat(64) }]
+    const layout = {
+      tag: release.tag,
+      targets: [cuda(os).target],
+      model_id: metal.quants[0]!.model_id,
+      weights,
+    }
+    cached.manifest = parseAtomicManifest({
+      schema_version: 1,
+      releases: [release],
+      extra_weight_layouts: [layout],
+    })
+    const extended = { ...metal.quants[0]!, alternativeWeights: [weights] }
+    expect(await active()).toEqual([extended])
     const refresh = (targets: string[], record = release) => {
       cached.manifest = parseAtomicManifest({
         schema_version: 1,
         releases: [record],
         extra_quants: [{ ...group, targets }],
+        extra_weight_layouts: [{ ...layout, targets }],
       })
     }
     refresh([cuda(os === 'windows' ? 'linux' : 'windows').target])
     expect(await active()).toEqual(metal.quants)
     refresh(group.targets)
-    expect(await active()).toEqual([...metal.quants, quant])
+    expect(await active()).toEqual([extended, quant])
     expect((await h.service.checkUpdates('atomic-engine')).update_needed).toBe(false)
     expect(await readFile(join(dir, 'install.json'), 'utf8')).toBe(install)
     refresh(group.targets, { ...release, minimum_core_version: '0.25.0' })

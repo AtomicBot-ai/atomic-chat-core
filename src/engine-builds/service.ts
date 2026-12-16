@@ -613,16 +613,22 @@ export class EngineBuildsService {
     if (engine !== 'atomic-engine' || !build?.atomicVariant || !build.atomicRelease) return build
     // Catalog refresh owns network access. A model check or load only reads the last accepted pins.
     const cached = await this.deps.manifests['atomic-engine'].cached?.()
-    if (!cached?.extra_quants?.length) return build
+    if (!cached?.extra_quants?.length && !cached?.extra_weight_layouts?.length) return build
     const release = cached.releases.find((r) => r.tag === build.tag)
     if (!isDeepStrictEqual(release, build.atomicRelease)) return build
     const variant = build.atomicVariant
-    const extra = cached.extra_quants
+    const extra = (cached.extra_quants ?? [])
       .filter((g) => g.tag === build.tag && g.targets.includes(variant.target))
       .flatMap((g) => g.quants)
-    return extra.length
-      ? { ...build, atomicVariant: { ...variant, quants: [...variant.quants, ...extra] } }
-      : build
+    const layouts = (cached.extra_weight_layouts ?? []).filter(
+      (l) => l.tag === build.tag && l.targets.includes(variant.target)
+    )
+    if (!extra.length && !layouts.length) return build
+    const quants = variant.quants.map((q) => {
+      const alternativeWeights = layouts.filter((l) => l.model_id === q.model_id).map((l) => l.weights)
+      return alternativeWeights.length ? { ...q, alternativeWeights } : q
+    })
+    return { ...build, atomicVariant: { ...variant, quants: [...quants, ...extra] } }
   }
 
   /** The build the next MLX load starts: the newest of bundled and downloaded, bundled on a tie. */

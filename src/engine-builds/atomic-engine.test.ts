@@ -203,3 +203,36 @@ it.each(['linux', 'windows'])('accepts only pinned v3 Maya quants in a dual CUDA
   expect(() => parse({ quants: [{ ...quant, dspark: [{ ...companion, name: '../draft.gguf' }] }] })).toThrow()
   expect(() => parse({ quants: [{ ...quant, projectors: [{ ...companion, sha256: 'bad' }] }] })).toThrow()
 })
+
+it('accepts complete alternative weight sets only for existing quants on matching targets', () => {
+  const quant = variant.quants[0]!
+  const layout = {
+    tag: release.tag,
+    targets: [variant.target],
+    model_id: quant.model_id,
+    weights: [
+      { size: 4, sha256: 'a'.repeat(64) },
+      { size: 5, sha256: 'b'.repeat(64) },
+    ],
+  }
+  const parse = (extra_weight_layouts: unknown) => parseAtomicManifest({ ...fixture, extra_weight_layouts })
+  const other = { ...layout, weights: [{ size: 4, sha256: 'c'.repeat(64) }, layout.weights[1]!] }
+  expect(parse([layout, other])).toEqual({
+    ...parseAtomicManifest(fixture),
+    extra_weight_layouts: [layout, other],
+  })
+  for (const invalid of [
+    {},
+    [null],
+    [layout, layout],
+    [{ ...layout, tag: 'atomic-v1.2.3-r9' }],
+    [{ ...layout, targets: [] }],
+    [{ ...layout, targets: [variant.target, variant.target] }],
+    [{ ...layout, targets: ['windows-x86_64-cuda13'] }],
+    [{ ...layout, model_id: 'Other/Id' }],
+    [{ ...layout, weights: [] }],
+    [{ ...layout, weights: quant.weights }],
+    [{ ...layout, weights: [{ size: 1, sha256: 'bad' }] }],
+  ])
+    expect(() => parse(invalid)).toThrow(/weight layout/)
+})

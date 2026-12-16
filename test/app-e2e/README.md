@@ -73,6 +73,12 @@ During desktop release verification, open Hub → LoRA from the settings of an i
 
 ## Atomic Engine and the Qwen4 GGUF card
 
+At pre-release verification on Metal r7, start with the two Qwen4 Uncensored
+AD-IQ2_XS parts in the shared llama.cpp registry. Refresh the engine catalog,
+reopen the Hub card and start a chat via Atomic Engine. Verify that only one
+quant appears, both original files stay in place and no download starts. Repeat
+with the single GGUF and with each listed split revision.
+
 At pre-release verification, point the app at a qualified Atomic Engine build and
 the canonical Qwen4 card. Verify the empty-manifest state first. Install the
 matching Metal or CUDA build and one supported quant, start a chat from the

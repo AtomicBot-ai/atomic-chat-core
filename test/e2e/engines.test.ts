@@ -932,7 +932,7 @@ describe.skipIf(!existsSync(BIN) || !POSIX)('audio.cpp through /engines', () => 
 })
 
 it.skipIf(!existsSync(BIN) || process.platform !== 'darwin' || process.arch !== 'arm64')(
-  'loads an installed Atomic Engine GGUF without rehashing and refuses a truncated file',
+  'keeps single-layout checks and enables verified split GGUFs after a manifest refresh',
   async () => {
     const manifest = structuredClone(atomicFixture)
     const release = manifest.releases[0]!
@@ -972,6 +972,48 @@ it.skipIf(!existsSync(BIN) || process.platform !== 'darwin' || process.arch !== 
     await writeFile(weights, atomicGguf.subarray(1))
     const truncated = await send(ready, 'POST', route + '/load', {})
     expect(await truncated.json()).toMatchObject({ error: { code: 'MODEL_INCOMPATIBLE' } })
+
+    // A cached layout can enable a split download already present under the original ID.
+    const first = 'model-00001-of-00002.gguf'
+    const second = join(dataFolder, path, 'model-00002-of-00002.gguf')
+    await writeFile(join(dataFolder, path, first), atomicGguf)
+    await writeFile(second, 'part')
+    await writeFile(
+      join(dataFolder, path, 'model.yml'),
+      `model_path: ${path}/${first}\nname: Fixture\nsize_bytes: ${atomicGguf.length + 4}\n`
+    )
+    const check = async () =>
+      (await send(ready, 'POST', '/models/atomic-engine/check', { model_id: quant.model_id })).json()
+    expect(await check()).toMatchObject({ models: [] })
+    const layout = {
+      tag: release.tag,
+      targets: [variant.target],
+      model_id: quant.model_id,
+      weights: [atomicGguf, Buffer.from('part')].map((bytes) => ({
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      })),
+    }
+    const refresh = async (extra_weight_layouts: (typeof layout)[]) => {
+      await writeFile(file, JSON.stringify({ ...manifest, extra_weight_layouts }))
+      expect(
+        (await send(ready, 'POST', '/engine-builds/atomic-engine/catalog', { force: true })).status
+      ).toBe(200)
+    }
+    await refresh([layout])
+    expect(await check()).toMatchObject({
+      models: [{ id: quant.model_id, sizeBytes: atomicGguf.length + 4 }],
+      quants: [quant.model_id],
+    })
+    expect((await send(ready, 'POST', route + '/load', {})).status).toBe(200)
+    expect((await send(ready, 'POST', route + '/unload', {})).status).toBe(200)
+    await writeFile(second, 'oops')
+    expect(await (await send(ready, 'POST', route + '/load', {})).json()).toMatchObject({
+      error: { code: 'MODEL_INCOMPATIBLE' },
+    })
+    await refresh([])
+    expect(await check()).toMatchObject({ models: [] })
+    expect(JSON.parse(await readFile(join(dir, 'install.json'), 'utf8')).release).toEqual(release)
   }
 )
 

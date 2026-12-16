@@ -206,7 +206,9 @@ See [local setup and tuning](atomic-maya.md).
 The [compiled Core scenario](../test/e2e/engines.test.ts) exercises adding,
 rejecting invalid updates to, and withdrawing cached weight pins on a Metal
 fixture. A compiled load case checks that a same-size GGUF is accepted without
-rehashing and a truncated file is rejected. [CUDA host fixtures](../src/engine-builds/service.test.ts) check the
+rehashing and a truncated file is rejected. It also checks discovery and loading of
+a split GGUF after catalog refresh, rejection of a same-size replacement and
+withdrawal of the layout. [CUDA host fixtures](../src/engine-builds/service.test.ts) check the
 exact release and target match for Linux and Windows.
 
 The qualified-release installer and session gateway have fixture coverage for a
