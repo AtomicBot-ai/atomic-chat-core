@@ -449,6 +449,7 @@ describe('agent-friendly serving flags', () => {
   it('passes the load plan’s answer cap and prompt cache size, the cache only to builds that have one', () => {
     expect(valueOf(at({ n_predict: 16_384 }).argv, '--n-predict')).toBe('16384')
     expect(at({ n_predict: -1 }).argv).not.toContain('--n-predict')
+    expect(valueOf(at({}, { cacheRamMiB: 0 }).argv, '--cache-ram')).toBe('0')
     expect(valueOf(at({}, { cacheRamMiB: 1024 }).argv, '--cache-ram')).toBe('1024')
     expect(at({}).argv).not.toContain('--cache-ram')
     expect(

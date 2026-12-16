@@ -426,6 +426,17 @@ describe('planLlamaLoad — the limits core starts llama.cpp with', () => {
     expect((await on(16 * GiB)).config.ctx_size).toBe(47_872)
   })
 
+  it('disables the upstream host prompt cache for qwen4exp on a 48 GiB host', async () => {
+    const plan = await planLlamaLoad(
+      input(),
+      deps({
+        meta: { 'general.architecture': 'qwen4exp' },
+        systemMemory: async () => ({ totalMemoryBytes: 48 * GiB }),
+      })
+    )
+    expect(plan.cacheRamMiB).toBe(0)
+  })
+
   it('narrows the host prompt cache on a machine with at most 16 GiB of RAM', async () => {
     const cache = async (totalMemoryBytes: number | undefined, isEmbedding = false) =>
       (

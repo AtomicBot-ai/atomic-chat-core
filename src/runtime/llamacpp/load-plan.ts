@@ -155,7 +155,7 @@ export interface LoadPlan {
    * Absent: llama.cpp picks the window.
    */
   fitCtxCeiling?: number
-  /** `--cache-ram` (MiB) on a machine with at most 16 GiB of RAM; absent: llama.cpp's 8192 MiB. */
+  /** `--cache-ram` (MiB) for the host prompt cache. Zero disables it; absent uses the engine default. */
   cacheRamMiB?: number
   /**
    * The window this device holds for the model (context-plan.ts): fit-off loads without a window run
@@ -382,10 +382,13 @@ export async function planLlamaLoad(input: LoadPlanInput, deps: LoadPlanDeps): P
   await assertCompleteGguf(modelPath, modelConfig.model_size_bytes, deps)
   if (mmprojPath) await assertCompleteGguf(mmprojPath, modelConfig.mmproj_size_bytes, deps)
 
+  let metadata: ReturnType<LoadPlanDeps['readGgufMetadata']> | undefined
+  const readMetadata = () => (metadata ??= deps.readGgufMetadata(modelPath))
+
   // 12. Llama 3.x template override
   if (!cfg.chat_template?.trim()) {
     try {
-      const embedded = (await deps.readGgufMetadata(modelPath))?.['tokenizer.chat_template']
+      const embedded = (await readMetadata())?.['tokenizer.chat_template']
       const override = deps.resolveLlama3TemplateOverride(modelId, embedded)
       if (override) {
         cfg.chat_template = override
@@ -437,7 +440,7 @@ export async function planLlamaLoad(input: LoadPlanInput, deps: LoadPlanDeps): P
   }
   cfg.mtp_draft_path = cfg.mtp && mtpDraftRel ? deps.joinData(mtpDraftRel) : ''
   if (cfg.mtp) {
-    const meta = await deps.readGgufMetadata(modelPath).catch((e: unknown) => {
+    const meta = await readMetadata().catch((e: unknown) => {
       warn(
         `Embedded MTP metadata probe failed for "${modelId}"; loading without built-in MTP: ${formatLoadError(e)}`
       )
@@ -555,10 +558,16 @@ export async function planLlamaLoad(input: LoadPlanInput, deps: LoadPlanDeps): P
     cfg.n_predict = resolveNPredict(cfg.n_predict, window)
   }
 
-  // 19g. the host prompt cache on a machine with at most 16 GiB of RAM (generation-limits.ts).
-  const cacheRamMiB = input.isEmbedding
-    ? undefined
-    : promptCacheRamMiB((await deps.systemMemory?.().catch(() => undefined))?.totalMemoryBytes)
+  // The upstream host prompt cache continues growing on qwen4exp even
+  // with its nominal default limit. A zero budget turns off this cache.
+  let cacheRamMiB: number | undefined
+  if (!input.isEmbedding) {
+    const arch = (await readMetadata().catch(() => undefined))?.['general.architecture']
+    cacheRamMiB =
+      input.provider === 'llamacpp-upstream' && arch === 'qwen4exp'
+        ? 0
+        : promptCacheRamMiB((await deps.systemMemory?.().catch(() => undefined))?.totalMemoryBytes)
+  }
 
   return {
     provider: input.provider,

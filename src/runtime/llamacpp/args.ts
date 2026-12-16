@@ -116,7 +116,7 @@ export interface LlamaArgsInput {
    * `--ctx-size`, which ends fit's context search while fit still places the layers.
    */
   fitCtxCeiling?: number
-  /** `--cache-ram` in MiB, from the load plan on a machine with at most 16 GiB of RAM. */
+  /** `--cache-ram` in MiB, from the load plan; zero disables the host cache. */
   cacheRamMiB?: number
 }
 
@@ -470,7 +470,7 @@ export function planLlamaArgs(config: LlamacppConfig, input: LlamaArgsInput): Ll
     if (
       !ik &&
       input.cacheRamMiB !== undefined &&
-      input.cacheRamMiB > 0 &&
+      input.cacheRamMiB >= 0 &&
       build !== undefined &&
       build >= CACHE_RAM_MIN_BUILD
     )
