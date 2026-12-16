@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import type { BigIntStats } from 'node:fs'
+import { stat, writeFile } from 'node:fs/promises'
+import type * as Fs from 'node:fs/promises'
 import { gguf as mayaGguf, shard, tokens as mayaTokens } from '../../test/fixtures/atomic-engine/maya.js'
 import { resolve } from 'node:path'
 import { AtomicProcess } from '../runtime/atomic-engine/index.js'
@@ -10,6 +12,17 @@ import { makeTmpDataFolder } from '../../test/helpers/tmp-data-folder.js'
 import { parseAtomicManifest, type Build } from '../engine-builds/index.js'
 import type { StrataHostFacts } from '../runtime/strata/index.js'
 import { wireAtomicEngine } from './atomic-engine.js'
+
+// Reproduce a filesystem that reports both writes in one timestamp tick.
+const sameTick = vi.hoisted(() => new Map<string, BigIntStats>())
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof Fs>()
+  return {
+    ...fs,
+    stat: async (...args: Parameters<typeof Fs.stat>) =>
+      (args[1]?.bigint && sameTick.get(String(args[0]))) || fs.stat(...args),
+  }
+})
 
 const release = parseAtomicManifest(fixture).releases[0]!
 const variant = release.variants[0]!
@@ -456,6 +469,23 @@ it('keeps the original single-file layout and rejects a same-size replacement', 
     await expect(runtime.load(id)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
     expect(native).toHaveBeenCalledTimes(1)
   } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})
+
+it('rechecks freshly written GGUFs when two writes share the same file timestamps', async () => {
+  const { data, runtime, native } = await withLayouts()
+  try {
+    const dir = await data.writeModel(id, {}, { ggufBytes: Buffer.from('single') })
+    const path = resolve(dir, 'model.gguf')
+    sameTick.set(path, await stat(path, { bigint: true }))
+    await expect(runtime.load(id)).rejects.toThrow('captured launch')
+    await writeFile(path, 'broken')
+    await expect(runtime.load(id)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
+    expect(native).toHaveBeenCalledTimes(1)
+  } finally {
+    sameTick.clear()
     await runtime.shutdown()
     await data.cleanup()
   }

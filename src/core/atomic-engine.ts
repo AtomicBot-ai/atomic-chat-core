@@ -109,24 +109,33 @@ export function wireAtomicEngine(o: Options) {
       (set) => set.length === paths.length && (!recorded || set[0]?.sha256 === recorded.toLowerCase())
     )
     if (!sets.length) return
-    const identities: string[] = []
+    // A rapid same-size rewrite can share both timestamps on Windows. Do not
+    // retain digests for files in the current filesystem tick (up to 2s on FAT).
+    const stableBefore = BigInt(Date.now() - 2000)
+    const identities: (string | undefined)[] = []
     for (const [i, path] of paths.entries()) {
       const info = await stat(path, { bigint: true }).catch(() => undefined)
       if (!info?.isFile()) return
       sets = sets.filter((set) => set[i]!.size === Number(info.size))
       if (!sets.length) return
-      identities.push([info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':'))
+      identities.push(
+        info.mtimeMs < stableBefore && info.ctimeMs < stableBefore
+          ? [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
+          : undefined
+      )
     }
     if (!q.alternativeWeights || !signal) return sets[0]
     for (const [i, path] of paths.entries()) {
       signal.throwIfAborted()
-      const identity = identities[i]!
+      const identity = identities[i]
       const cached = verified.get(path)
       const digest =
-        cached?.identity === identity ? cached.digest : await sha256File(path, signal, 4 * 1024 * 1024)
+        identity && cached?.identity === identity
+          ? cached.digest
+          : await sha256File(path, signal, 4 * 1024 * 1024)
       sets = sets.filter((set) => set[i]!.sha256 === digest)
       if (!sets.length) return
-      verified.set(path, { identity, digest })
+      if (identity) verified.set(path, { identity, digest })
     }
     return sets[0]
   }
