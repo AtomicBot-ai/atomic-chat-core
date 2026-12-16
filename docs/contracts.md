@@ -438,10 +438,13 @@ On the loopback control listener, `GET /atomic/v1/loras/import-models?format=ggu
 The response includes `supported_host`, compatible quant IDs in `quants`, and matching
 installed `models` with file path, size, context limit and per-quant capabilities.
 The engine-build, settings, session and download cancellation APIs use `atomic-engine`.
-A cached `extra_weight_layouts` entry adds a complete ordered set of weight pins to
-an existing Qwen4 ID for the exact installed release and target. Discovery checks
-part counts, sizes and the recorded first digest when present for these IDs.
-Core checks all GGUF shard digests against one complete set before load. The native stdio adapter serves text chat,
+Discovery and load both check the selected quant, shard count, regular files and
+sizes against the manifest. Core compares a recorded model digest with the first
+weight pin when available. A cached `extra_weight_layouts` entry adds one ordered set of
+weight pins to an existing Qwen4 ID for the exact installed release and target.
+For IDs with alternatives, loading verifies every SHA-256 against one complete set
+and reuses digests for unchanged files within the owner process. Other IDs keep
+the download-time verification policy. The native stdio adapter serves text chat,
 streaming, reasoning and qualified tool calls through the authenticated core session. Selecting Atomic Engine for a public model ID
 requires an Atomic Engine session. An empty release manifest offers no installation.
 
@@ -450,10 +453,10 @@ The archive must contain both workers. The optional quant field `runtime: "maya-
 selects the second one. Its `weights` pins follow shard order. `engram` (up to 32 files),
 `dspark` and `projectors` (up to one each) are optional arrays of `{name, size, sha256}`
 GGUF pins. Names are relative to the first shard. An explicit `model.yml` projector
-path still needs the declared size and hash. Maya requires `mtp: false`.
+path needs the declared size and a matching digest if recorded. Maya requires `mtp: false`.
 
 Maya check rows add `runtime` and `capabilities.dspark`. Vision and DSpark describe
-locally present companions of the expected size. Loading verifies digests. Boolean
+locally present companions of the expected size. Boolean
 load overrides `dspark` (default off) and `vision` (default use an available projector)
 allow requiring a feature or disabling it. Optional Maya settings and load overrides
 are `ssd_cache`, `ssd_policy`, `ssd_preload`, `cpu_threads`, `prefill_chunk`, `dspark_vram`,

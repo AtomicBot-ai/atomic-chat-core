@@ -70,6 +70,7 @@ export interface AtomicManifest {
   schema_version: 1
   releases: AtomicRelease[]
   extra_weight_layouts?: { tag: string; targets: string[]; model_id: string; weights: AtomicFilePin[] }[]
+  extra_quants?: { tag: string; targets: string[]; quants: AtomicQuant[] }[]
 }
 
 function pin(v: unknown): v is AtomicFilePin {
@@ -241,6 +242,40 @@ export function parseAtomicManifest(raw: unknown): AtomicManifest {
       }
       manifest.extra_weight_layouts.push({ tag, targets, model_id, weights })
     }
+  }
+  if (raw.extra_quants === undefined) return manifest
+  if (!Array.isArray(raw.extra_quants)) throw new Error('Invalid Atomic Engine extra quants.')
+  manifest.extra_quants = []
+  for (const group of raw.extra_quants) {
+    if (!record(group) || typeof group.tag !== 'string' || !tags.has(group.tag))
+      throw new Error('Unknown Atomic Engine release for extra quants.')
+    const release = releases.find((r) => r.tag === group.tag)
+    if (!release) continue // A newer adapter or Core is required.
+    const { targets, quants } = group
+    if (
+      !Array.isArray(targets) ||
+      !targets.length ||
+      new Set(targets).size !== targets.length ||
+      !Array.isArray(quants) ||
+      !quants.length
+    )
+      throw new Error('Invalid Atomic Engine extra quants.')
+    for (const target of targets) {
+      const variant = release.variants.find((v) => v.target === target)
+      const previous = manifest.extra_quants
+        .filter((g) => g.tag === release.tag && g.targets.includes(target))
+        .flatMap((g) => g.quants)
+      // Reuse the worker, file pin and unique model ID rules of the installed variant.
+      if (
+        !variant ||
+        !validVariant(
+          { ...variant, quants: [...variant.quants, ...previous, ...quants] },
+          release.adapter_version
+        )
+      )
+        throw new Error('Invalid or conflicting Atomic Engine extra quants.')
+    }
+    manifest.extra_quants.push({ tag: release.tag, targets, quants })
   }
   return manifest
 }

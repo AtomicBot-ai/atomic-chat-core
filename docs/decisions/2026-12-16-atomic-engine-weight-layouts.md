@@ -18,6 +18,8 @@ Hub discovery checks part counts, sizes and the recorded first digest when prese
 Revisions with identical sizes can only be distinguished by hashing the files.
 For a quant with alternatives, verify every part against the same set before
 launch. The first load pays for a sequential read. Later loads reuse digests
-while file identity, size and timestamps match.
+while file identity, size and timestamps match. This narrows the exception to
+[download-time verification](2026-12-15-atomic-engine-weight-checks.md) to
+the affected IDs. Maya retains the existing policy.
 
-Owner is the Atomic Chat team. See [Atomic Engine](2026-12-04-add-atomic-engine.md).
+Owner is the Atomic Chat team. See [additional quants](2026-12-15-atomic-engine-extra-quants.md).

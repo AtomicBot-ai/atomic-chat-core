@@ -58,11 +58,11 @@ owner with `"$CORE" shutdown --data-folder "$DATA"` when finished.
 The helper writes a development release in a new directory, stages and probes the
 archive through the installer, and registers the model by absolute path. It reads
 the files for SHA-256 unless given `--pins pins.json` with trusted basename-to-hex
-digests. The owner always checks the files against those pins on first load, even
-with the helper's shortcut. Expect a full sequential read of the selected weights.
-The readiness timeout applies to native startup after preparation. The compiled CLI
-allows the load request to wait through a scan longer than five minutes. For progress
-and DSpark counters, start `"$CORE" daemon --verbose --data-folder "$DATA" --control-port 0`
+digests. Verify any manually supplied files before staging. Core checks the file
+set, sizes and available recorded digests at load. It cannot detect every
+same-size replacement. The readiness timeout applies to native startup after
+preparation, including expert preloading. For progress and DSpark counters,
+start `"$CORE" daemon --verbose --data-folder "$DATA" --control-port 0`
 with the same manifest environment in a private terminal before running `serve`.
 Keep the daemon handshake and control credentials private.
 

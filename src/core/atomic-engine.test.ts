@@ -184,19 +184,25 @@ it.each([
   }
 })
 
-it('rejects equal-sized replacement bytes before claiming the GPU or starting the executable', async () => {
-  const claimGpu = vi.fn()
-  const { data, runtime, check } = await setup({ claimGpu })
-  try {
-    await data.writeModel('Other/Model', {}, { ggufBytes: Buffer.from('weights') })
-    await data.writeModel(id, {}, { ggufBytes: Buffer.from('changed') })
-    expect((await check({})).models.map((m) => m.id)).toEqual([id])
-    await expect(runtime.load(id)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
-    expect(claimGpu).not.toHaveBeenCalled()
-  } finally {
-    await data.cleanup()
+it.each([
+  { bytes: 'short', metadata: {} },
+  { bytes: 'weights', metadata: { model_sha256: '0'.repeat(64) } },
+])(
+  'rejects a wrong size or conflicting recorded digest before GPU allocation %j',
+  async ({ bytes, metadata }) => {
+    const claimGpu = vi.fn()
+    const { data, runtime, check } = await setup({ claimGpu })
+    try {
+      await data.writeModel('Other/Model', {}, { ggufBytes: Buffer.from('weights') })
+      await data.writeModel(id, metadata, { ggufBytes: Buffer.from(bytes) })
+      expect((await check({})).models).toEqual([])
+      await expect(runtime.load(id)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
+      expect(claimGpu).not.toHaveBeenCalled()
+    } finally {
+      await data.cleanup()
+    }
   }
-})
+)
 
 it('streams tool calls from native stdio through an authenticated session and unloads its process', async () => {
   const xml = '<tool_call>\n<function=lookup>\n<parameter=n>\n42\n</parameter>\n</function>\n</tool_call>'
@@ -324,7 +330,10 @@ it.skipIf(process.platform === 'win32')(
       )
       await data.writeModel('Other/Unlisted', { model_sha256: pin(shard).sha256 }, { ggufBytes: shard })
       expect((await check({})).models).toEqual([])
-      await writeFile(resolve(dir, 'Shared.gguf'), mayaGguf)
+      // Preserve the layout but change a payload byte. Loading must not hash the file again.
+      const shared = Buffer.from(mayaGguf)
+      shared[shared.length - 1] = shared[shared.length - 1]! ^ 1
+      await writeFile(resolve(dir, 'Shared.gguf'), shared)
       expect((await check({})).models).toMatchObject([
         { id: name, runtime: 'maya-ds4', capabilities: { vision: false, dspark: false, mtp: false } },
       ])

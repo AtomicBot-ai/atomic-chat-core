@@ -28,7 +28,7 @@ without unloading the model; `shutdown` explicitly stops that owner and its sess
 ## DeepSeek V4.1 Flash 1214 with Atomic Engine
 
 On Windows or Linux x86-64 with NVIDIA, use a CUDA 13 archive containing
-both `strata-poly` and `maya-ds4`. Core selects Maya for a verified DeepSeek
+both `strata-poly` and `maya-ds4`. Core selects Maya for a supported DeepSeek
 quantization and keeps the existing Qwen4 launch path. The archive includes
 the initial expert profile. You supply the model shards and optional companions.
 
@@ -43,8 +43,8 @@ atomic-chat-core serve "$MODEL_ID" --provider atomic-engine --ctx-size 8192 \
 
 Use `http://127.0.0.1:8080/v1/chat/completions` for chat, streaming and tools.
 Add `--dspark` with a registered draft or `--vision` to require the image projector.
-The first load verifies every shard. Allow time for the full read before measuring
-generation speed.
+Core checks file sizes without rehashing the weights at launch. Verify manually
+installed files before loading them.
 
 ## Managed runtimes (Linux + NVIDIA)
 

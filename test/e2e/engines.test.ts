@@ -938,7 +938,7 @@ it.skipIf(!existsSync(BIN) || process.platform !== 'darwin' || process.arch !== 
     const release = manifest.releases[0]!
     const variant = release.variants[0]!
     const quant = variant.quants[0]!
-    quant.weights[0]!.sha256 = createHash('sha256').update(atomicGguf).digest('hex')
+    // Only the size matches. Rehashing the tokenizer fixture would reject the load.
     quant.weights[0]!.size = atomicGguf.length
     const dir = join(dataFolder, 'atomic-engine', 'backends', release.tag, variant.target)
     await mkdir(join(dir, 'native'), { recursive: true })
@@ -1014,6 +1014,51 @@ it.skipIf(!existsSync(BIN) || process.platform !== 'darwin' || process.arch !== 
     await refresh([])
     expect(await check()).toMatchObject({ models: [] })
     expect(JSON.parse(await readFile(join(dir, 'install.json'), 'utf8')).release).toEqual(release)
+  }
+)
+
+it.skipIf(!existsSync(BIN) || process.platform !== 'darwin' || process.arch !== 'arm64')(
+  'refreshes extra quants for an installed Atomic Engine without replacing its release',
+  async () => {
+    const release = atomicFixture.releases[0]!
+    const variant = release.variants[0]!
+    const dir = join(dataFolder, 'atomic-engine', 'backends', release.tag, variant.target)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, '.atomic-owned'), 'atomic-chat\n')
+    const install = JSON.stringify({ release, installed_at: 1 })
+    await writeFile(join(dir, 'install.json'), install)
+    const file = join(dataFolder, 'atomic-engine.json')
+    await writeFile(file, JSON.stringify(atomicFixture))
+    const { ready } = await core.startDaemon(dataFolder, daemons, [], {
+      ATOMIC_ENGINE_MANIFEST_URL: pathToFileURL(file).href,
+    })
+    const refresh = async () => {
+      const response = await send(ready, 'POST', '/engine-builds/atomic-engine/catalog', { force: true })
+      expect(response.status).toBe(200)
+    }
+    const extra = { ...variant.quants[0]!, model_id: 'Lab/Extra' }
+    const check = async () => {
+      const response = await send(ready, 'POST', '/models/atomic-engine/check', { model_id: extra.model_id })
+      expect(response.status).toBe(200)
+      return response.json()
+    }
+    const original = variant.quants.map((q) => q.model_id)
+    await refresh()
+    expect(await check()).toMatchObject({ quants: original })
+    const group = { tag: release.tag, targets: [variant.target], quants: [extra] }
+    const publish = (extra_quants: unknown[]) =>
+      writeFile(file, JSON.stringify({ ...atomicFixture, extra_quants }))
+    await publish([group])
+    await refresh()
+    await rm(file)
+    expect(await check()).toMatchObject({ quants: [...original, extra.model_id] })
+    await publish([group, group])
+    await refresh()
+    expect(await check()).toMatchObject({ quants: [...original, extra.model_id] })
+    await publish([])
+    await refresh()
+    expect(await check()).toMatchObject({ quants: original })
+    expect(await readFile(join(dir, 'install.json'), 'utf8')).toBe(install)
   }
 )
 

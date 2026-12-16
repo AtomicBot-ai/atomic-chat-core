@@ -2474,7 +2474,7 @@ it('reserves Strata task IDs across engines until the installation finishes', as
 })
 
 it.each(['linux', 'windows'])(
-  'applies cached weight layouts only to the exact installed %s CUDA release',
+  'applies cached extra quants only to the exact installed %s CUDA release',
   async (os) => {
     const h = harness({
       strataHardware: async () => ({
@@ -2510,6 +2510,8 @@ it.each(['linux', 'windows'])(
     await writeFile(join(dir, '.atomic-owned'), 'atomic-chat\n')
     const install = JSON.stringify({ release, installed_at: 1 })
     await writeFile(join(dir, 'install.json'), install)
+    const quant = { ...metal.quants[0]!, model_id: 'Lab/Flash', runtime: 'maya-ds4', mtp: false }
+    const group = { tag: release.tag, targets: [cuda(os).target], quants: [quant] }
     const cached = h.manifests['atomic-engine']
     const active = async () => (await h.service.activeBuild('atomic-engine'))?.atomicVariant?.quants
     expect(await active()).toEqual(metal.quants)
@@ -2531,16 +2533,17 @@ it.each(['linux', 'windows'])(
       cached.manifest = parseAtomicManifest({
         schema_version: 1,
         releases: [record],
+        extra_quants: [{ ...group, targets }],
         extra_weight_layouts: [{ ...layout, targets }],
       })
     }
     refresh([cuda(os === 'windows' ? 'linux' : 'windows').target])
     expect(await active()).toEqual(metal.quants)
-    refresh(layout.targets)
-    expect(await active()).toEqual([extended])
+    refresh(group.targets)
+    expect(await active()).toEqual([extended, quant])
     expect((await h.service.checkUpdates('atomic-engine')).update_needed).toBe(false)
     expect(await readFile(join(dir, 'install.json'), 'utf8')).toBe(install)
-    refresh(layout.targets, { ...release, minimum_core_version: '0.25.0' })
+    refresh(group.targets, { ...release, minimum_core_version: '0.25.0' })
     expect(await active()).toEqual(metal.quants)
     cached.manifest = parseAtomicManifest({ schema_version: 1, releases: [release] })
     expect(await active()).toEqual(metal.quants)

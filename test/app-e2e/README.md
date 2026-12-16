@@ -87,3 +87,15 @@ Atomic Engine filter, and reopen it. The selected provider must remain
 features marked for this quant, including a tool call in Agent mode when
 supported. Confirm a second build is offered through engine settings and the
 same weights remain available after updating. Repeat on each qualified target.
+
+With r7 already installed on CUDA 13, refresh the engine catalog against a
+manifest adding IQ1_M and IQ2_XXS through `extra_quants`. Reopen the DeepSeek
+card and run a downloaded addition. Confirm that the installed tag stays r7
+and no engine download starts. Restart offline and reopen the same model.
+After withdrawing the addition and refreshing, verify that the original
+IQ2_XS still runs. On Metal, the additions must never be offered for launch.
+
+On CUDA with a supported DeepSeek quant, load after download validation. Confirm
+the Core log has no second shard scan and Maya starts with the saved settings.
+Restart Core and confirm the same model can load again without rehashing.
+Cancel a Maya load and retry once the old worker exits. The retry should not require restarting Core.
