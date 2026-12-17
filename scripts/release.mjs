@@ -84,8 +84,8 @@ git('tag', '--annotate', tag, '--message', `atomic-chat-core ${tag}`)
 
 const branch = git('branch', '--show-current')
 console.log(`Tagged ${tag} on ${git('rev-parse', '--short', 'HEAD')} (${branch}).`)
-// `origin HEAD`, not a bare push: the branch may have no upstream yet.
-const pushArgs = ['push', '--follow-tags', 'origin', 'HEAD']
+// Only publish this tag, and only if the branch update also succeeds.
+const pushArgs = ['push', '--atomic', '--no-follow-tags', 'origin', 'HEAD', `refs/tags/${tag}`]
 if (!push) {
   console.log(`\nPublish it:\n  git ${pushArgs.join(' ')}\n`)
 } else if (spawnSync('git', pushArgs, { cwd: ROOT, stdio: 'inherit' }).status !== 0) {

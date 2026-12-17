@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   # No schedule: the live suites run when someone dispatches this workflow, against the newest
   # llama.cpp build (a nightly nobody watched stayed red for weeks).
   workflow_dispatch:
@@ -19,8 +20,43 @@ on:
         description: 'Called by the release: gates only, no live suites'
         type: boolean
         default: false
+      maintenance:
+        type: boolean
+        default: false
 
 jobs:
+  candidate:
+    name: Candidate integrity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the merge or release tree with the base policy
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          MAINTENANCE: ${{ inputs.maintenance || false }}
+          RELEASE: ${{ inputs.release || false }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$BASE_SHA" ]]; then
+            git show "$BASE_SHA:scripts/check_candidate.py" | python3 -I - --base "$BASE_SHA" HEAD
+          elif [[ "$RELEASE" == true ]]; then
+            git fetch --no-tags --depth=1 origin refs/heads/main
+            # Maintenance may target an older minor. Keep the absolute minimum and content checks.
+            args=(--base FETCH_HEAD)
+            if [[ "$MAINTENANCE" == true ]]; then args=(); fi
+            git show FETCH_HEAD:scripts/check_candidate.py | python3 -I - "${args[@]}" HEAD
+          else
+            python3 -I scripts/check_candidate.py HEAD
+            python3 -I scripts/test_check_candidate.py
+          fi
+
   gate:
     runs-on: ubuntu-latest
     steps:

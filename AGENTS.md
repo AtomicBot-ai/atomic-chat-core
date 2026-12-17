@@ -118,6 +118,7 @@ npm run test:e2e                     # drives the compiled binary
 npm run test:runtime-compat          # spawn/signals/ports/SSE under Node and under the Bun binary
 npm run test:app-e2e                 # needs ../Atomic-Chat checkout + built app — docs/app-e2e.md
 ATOMIC_LIVE=1 npm run test:live      # real backends / cloud; needs env, see PLAN.md §5
+python3 -I scripts/check_candidate.py --base origin/main HEAD  # after resolving conflicts, before pushing
 npm run verify                       # everything above except app-e2e and live — run before finishing
 ```
 

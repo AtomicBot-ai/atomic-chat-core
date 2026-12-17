@@ -89,6 +89,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       release: true
+      maintenance: ${{ inputs.maintenance || false }}
 
   publish:
     needs: [version, gates]
