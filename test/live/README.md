@@ -52,7 +52,7 @@ Stage 5 providers, each opt-in on its own:
   the module picks the upstream pack, answers `/v1/systemone` through the public server and refuses the router with 501.
 - Embedding model (`test/live/embedding-upstream.test.ts`): `ATOMIC_LIVE_EMBEDDING_BIN` (an upstream `llama-server`, b11454 or
   newer for EmbeddingGemma 2; its whole folder is copied), `ATOMIC_LIVE_EMBEDDING_MODEL` (an embedding GGUF, e.g.
-  `unsloth/embeddinggemma-2-GGUF` Q8_0, 310 MB), optional `ATOMIC_LIVE_EMBEDDING_MMPROJ` (its projector, 555 MB) and
+  EmbeddingGemma 2 Q8_0, 310 MB), optional `ATOMIC_LIVE_EMBEDDING_MMPROJ` (its projector, 555 MB) and
   `ATOMIC_LIVE_EMBEDDING_TAG` (default `b11463`). Checks `/v1/embeddings` by the model's name: text ranking, the image of a
   red square nearer "red" than "blue", audio with an audio encoder (400 without), a link refused, `dimensions` refused,
   `/v1/models`, and another name left to the sessions.

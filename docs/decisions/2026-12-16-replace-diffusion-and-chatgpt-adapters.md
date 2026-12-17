@@ -6,10 +6,10 @@ title: "Replace diffusion and ChatGPT request adapters"
 # 2026-12-16 — Replace diffusion and ChatGPT request adapters
 
 - **Context**
-  Unsloth AI raised [Atomic-Chat#523](https://github.com/AtomicBot-ai/Atomic-Chat/issues/523).
-  The previous diffusion argument module described a port from Unsloth Studio through
-  the former Atomic Chat Rust plugin. The core also implemented the app's ChatGPT adapter,
-  including the instruction text and tool schema transformation identified in the report.
+  [Atomic-Chat#523](https://github.com/AtomicBot-ai/Atomic-Chat/issues/523) identifies the
+  upstream authors and source files for the former adapters. The previous diffusion module
+  described a port through the app's Rust plugin. The core also used the instruction text
+  and tool schema transformation identified in the report.
 - **Decision**
   Build sd-server arguments from a placement table and named launch options. Both generation
   endpoints share a sampler derived from the Atomic Chat request and catalog types. Each

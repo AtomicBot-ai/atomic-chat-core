@@ -5,12 +5,11 @@ title: "Generate video through the resident diffusion session, with its own wire
 
 # 2026-09-23 — Generate video through the resident diffusion session, with its own wire types and files
 
-- **Context:** the app gets a Video page modelled on Unsloth Studio's (LTX-2.3 distilled and Wan 2.2 TI2V 5B), and the
+- **Context:** the Video page supports LTX-2.3 distilled and Wan 2.2 TI2V 5B. The
   core is the app's only desktop backend. The engine the Images page already installs, stable-diffusion.cpp's `sd-server`
   at build 883 or newer, serves video through its asynchronous `POST /sdcpp/v1/vid_gen` (LTX-2.3/2.5, Wan 2.1/2.2; VP8 in
-  WebM, animated WebP or MJPEG AVI; `supported_modes` inferred from the loaded model). Unsloth runs video on Python and
-  diffusers; its load-time tuning (torch.compile, torchao quantisation, attention backends, first-block cache) has no
-  counterpart on sd.cpp except the memory policy the core already maps to offload flags. The image path is a pinned
+  WebM, animated WebP or MJPEG AVI; `supported_modes` inferred from the loaded model). The core already maps
+  memory policy to sd.cpp offload flags. The image path is a pinned
   port of the app's Rust plugin with strict parsers and tight coverage floors.
 - **Decision:** one `DiffusionService`, one resident `sd-server`, one model at a time; the loaded model's `modality`
   decides which generate path is allowed, and the engine's `supported_modes` has the last word at load (a model whose

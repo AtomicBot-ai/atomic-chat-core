@@ -9,10 +9,9 @@ title: "Resume a streamed chat completion by cursor instead of losing it"
   LAN. When the phone's network changes mid-answer (Wi-Fi ↔ LTE) or the app goes to the background, the
   stream breaks. The core then stops the generation: `clientGone` (`exchange.ts`) aborts the upstream
   request, and `pipeBody` destroys its body. The answer is lost, and the user has to send the request
-  again and wait for the whole answer. Unsloth Studio solves this with server-side runs that the client
-  reads by cursor. We measured that the quick tunnel streams a POST answer live but holds a streamed
-  GET answer back until it ends, so every streaming route has to be POST. Plain OpenAI clients must
-  keep working unchanged.
+  again and wait for the whole answer. In our tests, the quick tunnel streamed POST responses
+  immediately but buffered GET responses until completion. Each streaming route therefore
+  needs POST. Existing OpenAI clients must keep working unchanged.
 
 - **Decision:** A streamed chat completion can opt in to becoming a *run*. The core keeps the run's
   events in memory and lets the generation finish when the client is gone. A client that comes back

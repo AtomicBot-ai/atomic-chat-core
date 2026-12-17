@@ -606,7 +606,7 @@ app's consent flag as the one switch. Recorded in ADRs 2026-09-21-report-core-er
 
 ### Stage 9 — Video generation
 
-The app gets a Video page modelled on Unsloth Studio's, in the layout of the Images page: LTX-2.3 distilled and
+The Video page follows the Images layout. It runs LTX-2.3 distilled and
 Wan 2.2 TI2V 5B on the stable-diffusion.cpp engine the Images page already installs (`sd-server` build ≥ 883 serves
 `POST /sdcpp/v1/vid_gen`). One session, one model at a time; the loaded model's modality decides which generate path is
 open. ADR 2026-09-23-generate-video-through-the-resident-diffusion-session.
