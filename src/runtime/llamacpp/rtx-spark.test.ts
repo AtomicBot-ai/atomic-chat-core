@@ -9,6 +9,45 @@ const hardware = {
   gpus: [{ vulkan_info: { vendor_id: 0x10de } }],
 }
 describe('matchesSpark', () => {
+  const n1x = {
+    os_type: 'windows' as const,
+    cpu: { arch: 'arm64', name: 'NVIDIA RTX Spark N1X (6144-core GPU, 20-core CPU)' },
+    total_memory: 32955,
+    gpus: [
+      { name: 'NVIDIA NPU', vendor: 'NVIDIA', total_memory: 0 },
+      { name: 'NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)', total_memory: 31232 },
+    ],
+  }
+
+  it('recognizes split N1X memory and prioritizes installed capacity over GPU and OS sizes', () => {
+    for (const [device, memory] of [
+      [n1x, 64],
+      [{ ...n1x, installed_memory: 65536, gpus: [] }, 64],
+      [{ ...n1x, cpu: { arch: 'aarch64' }, installed_memory: 49152 }, 48],
+      [{ ...n1x, installed_memory: 131072 }, 128],
+      [{ ...n1x, total_memory: 0, gpus: [] }, 48],
+      [{ ...n1x, gpus: [{ name: 'RTX Spark', total_memory: 80000 }] }, 128],
+    ] satisfies Array<[Parameters<typeof matchesSpark>[0], number]>) {
+      expect(sparkRecipes.filter((p) => matchesSpark(device, p)).map((p) => p.bucket)).toEqual([memory, 0])
+    }
+  })
+
+  it('never applies the Spark carveout to other platforms or named non-Spark cards', () => {
+    for (const device of [
+      { ...n1x, os_type: 'macos' as const },
+      { ...n1x, os_type: 'linux' as const },
+      { ...n1x, cpu: { arch: 'x86_64' } },
+      {
+        ...n1x,
+        cpu: { arch: 'arm64', name: 'Snapdragon' },
+        total_memory: 65536,
+        gpus: [{ name: 'NVIDIA GeForce RTX 4090', vendor: 'NVIDIA', total_memory: 24576 }],
+      },
+    ]) {
+      expect(sparkRecipes.some((p) => matchesSpark(device, p))).toBe(false)
+    }
+  })
+
   it('requires Windows, ARM64, NVIDIA and the matching memory window', () => {
     const profile = sparkRecipes[1]!
     expect(matchesSpark(hardware, profile)).toBe(true)

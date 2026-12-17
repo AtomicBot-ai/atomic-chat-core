@@ -23,28 +23,45 @@ export interface SparkLoad {
   version: string
 }
 
-export function matchesSpark(
-  info: Pick<SystemInfo, 'os_type' | 'total_memory'> & {
-    cpu: { arch: string }
-    gpus: Array<{
-      vendor?: string
-      nvidia_info?: unknown
-      vulkan_info?: { vendor_id?: number; device_id?: number } | null
-    }>
-  },
-  profile: SparkRecipe
-) {
-  const ram = info.total_memory / 1024
-  const bucket = ram >= 96 ? 128 : ram >= 56 ? 64 : 48
-  return (
-    info.os_type === 'windows' &&
-    /^(arm64|aarch64)$/i.test(info.cpu.arch) &&
-    info.gpus.some(
-      (g) => g.nvidia_info || g.vendor?.toUpperCase() === 'NVIDIA' || g.vulkan_info?.vendor_id === 0x10de
-    ) &&
-    ram >= 40 &&
-    (!profile.bucket || bucket === profile.bucket)
-  )
+type SparkHardware = Pick<SystemInfo, 'os_type' | 'total_memory' | 'installed_memory'> & {
+  cpu: { arch: string; name?: string }
+  gpus: Array<{
+    name?: string
+    total_memory?: number
+    vendor?: string
+    nvidia_info?: unknown
+    vulkan_info?: { vendor_id?: number; device_id?: number } | null
+  }>
+}
+
+function sparkMemory(hw: SparkHardware) {
+  if (hw.os_type !== 'windows' || !/^(?:aarch64|arm64)$/i.test(hw.cpu?.arch ?? '')) return undefined
+
+  const spark = /\b(?:RTX\s+Spark|NVIDIA\s+N1X)\b/i
+  const gpu = hw.gpus?.find((g) => spark.test(g.name ?? ''))
+  const named = !!gpu || spark.test(hw.cpu?.name ?? '')
+  const visible = hw.total_memory ?? 0
+  if (!named) {
+    // Older hardware snapshots can identify NVIDIA only by vendor or API.
+    const anonymousNvidia = hw.gpus?.some(
+      (g) =>
+        (!g.name || /^NVIDIA$/i.test(g.name)) &&
+        (g.nvidia_info || g.vendor?.toUpperCase() === 'NVIDIA' || g.vulkan_info?.vendor_id === 0x10de)
+    )
+    if (!anonymousNvidia || visible < 40 * 1024) return undefined
+  }
+
+  // On N1X, Windows may see only 32 GiB of a 64 GiB system. If CIM is
+  // unavailable, use the named GPU's recipe budget as a lower bound.
+  const vram = gpu?.total_memory ?? 0
+  const minimum = vram >= 78 * 1024 ? 128 : vram >= 28 * 1024 ? 64 : 48
+  const ram = named && hw.installed_memory ? hw.installed_memory / 1024 : Math.max(visible / 1024, minimum)
+  return ram >= 96 ? 128 : ram >= 56 ? 64 : 48
+}
+
+export function matchesSpark(info: SparkHardware, profile: SparkRecipe) {
+  const bucket = sparkMemory(info)
+  return bucket !== undefined && (!profile.bucket || bucket === profile.bucket)
 }
 
 const integers = new Set(['--ctx-size', '--batch-size', '--ubatch-size', '--parallel', '--spec-draft-n-max'])

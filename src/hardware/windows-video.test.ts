@@ -22,6 +22,8 @@ describe('WINDOWS_PROBE_SCRIPT / windowsProbeArgs', () => {
       "'HardwareInformation.qwMemorySize'",
       'VulkanDriverName',
       'Win32_Processor',
+      'Win32_PhysicalMemory',
+      'Measure-Object -Property Capacity -Sum',
       'Win32_OperatingSystem',
       'vulkan-1.dll',
       'HKLM:\\SOFTWARE\\Khronos\\Vulkan\\Drivers',
@@ -49,6 +51,12 @@ describe('WINDOWS_PROBE_SCRIPT / windowsProbeArgs', () => {
 })
 
 describe('parseWindowsProbe', () => {
+  it('ignores a failed or empty installed memory query', () => {
+    for (const installedBytes of [null, 0, 'unavailable', -1]) {
+      expect(parseWindowsProbe(JSON.stringify({ installedBytes }))).not.toHaveProperty('installedMemoryMiB')
+    }
+  })
+
   it('reads the hybrid RTX 4090 + UHD 770 document', () => {
     const probe = parseWindowsProbe(readHardwareFixture('windows-probe-hybrid-rtx4090-uhd770.json'))
     expect(probe.video).toHaveLength(4)

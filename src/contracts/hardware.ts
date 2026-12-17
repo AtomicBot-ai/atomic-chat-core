@@ -130,6 +130,8 @@ export interface SystemInfo {
   os_name: string
   /** MiB. */
   total_memory: number
+  /** Physical MiB before the firmware GPU reservation, when reported on Windows ARM64. */
+  installed_memory?: number
   gpus: GpuInfo[]
 }
 

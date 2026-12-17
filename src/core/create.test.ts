@@ -3023,12 +3023,13 @@ describe('RTX Spark core load', () => {
               ...HARNESS_PROBE_INFO,
               cpu: { ...HARNESS_PROBE_INFO.cpu, arch: 'aarch64' },
               os_type: 'windows',
-              total_memory: 65536,
+              total_memory: 32955,
+              installed_memory: 65536,
               gpus: [
                 {
-                  name: 'NVIDIA',
+                  name: 'NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)',
                   vendor: 'NVIDIA',
-                  total_memory: 512,
+                  total_memory: 31232,
                   uuid: 'fixture',
                   driver_version: '620.91',
                   nvidia_info: { index: 0, compute_capability: '12.1' },

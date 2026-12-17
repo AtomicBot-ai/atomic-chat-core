@@ -27,6 +27,7 @@ export const WINDOWS_PROBE_SCRIPT: string = [
   '$video = @(Get-CimInstance Win32_VideoController | Select-Object Name, AdapterRAM, PNPDeviceID, DriverVersion)',
   `$classKeys = @(Get-ChildItem '${DISPLAY_CLASS_KEY}' | Where-Object { $_.PSChildName -match '^\\d{4}$' } | ForEach-Object { $p = Get-ItemProperty $_.PSPath; [pscustomobject]@{ key = $_.PSChildName; MatchingDeviceId = $p.MatchingDeviceId; DriverDesc = $p.DriverDesc; qwMemorySize = $p.'HardwareInformation.qwMemorySize'; VulkanDriverName = @($p.VulkanDriverName | Where-Object { $_ }) } })`,
   '$cpu = @(Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores)',
+  "$installedBytes = $null; if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $installedBytes = (Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum }",
   '$os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber',
   "$drivers = @((Get-Item 'HKLM:\\SOFTWARE\\Khronos\\Vulkan\\Drivers').Property | Where-Object { $_ })",
   "$vulkan = @{ dll = [bool](Test-Path (Join-Path $env:SystemRoot 'System32\\vulkan-1.dll')); drivers = $drivers }",
@@ -34,7 +35,7 @@ export const WINDOWS_PROBE_SCRIPT: string = [
   "try { Add-Type -Namespace AtomicProbe -Name Native -MemberDefinition ('[DllImport(' + [char]34 + 'kernel32.dll' + [char]34 + ')] public static extern bool IsProcessorFeaturePresent(int f);'); $pf = @{}; foreach ($f in 3,6,10,13,36,37,38,39,40,41) { $pf[[string]$f] = [bool][AtomicProbe.Native]::IsProcessorFeaturePresent($f) } } catch { $pf = $null }",
   WINDOWS_DXGI_PROBE,
   '$build = [Environment]::OSVersion.Version.Build',
-  '[pscustomobject]@{ video = $video; dxgi = $dxgi; classKeys = $classKeys; cpu = $cpu; os = $os; vulkan = $vulkan; pf = $pf; build = $build } | ConvertTo-Json -Depth 5 -Compress',
+  '[pscustomobject]@{ video = $video; installedBytes = $installedBytes; dxgi = $dxgi; classKeys = $classKeys; cpu = $cpu; os = $os; vulkan = $vulkan; pf = $pf; build = $build } | ConvertTo-Json -Depth 5 -Compress',
 ].join('; ')
 
 export function windowsProbeArgs(): string[] {
@@ -63,6 +64,7 @@ export interface WindowsDisplayClassKey {
 }
 
 export interface WindowsProbe {
+  installedMemoryMiB?: number
   /** Optional DXGI / D3D12 facts; missing when the OS probe is blocked. */
   dxgi?: unknown
   video: WindowsVideoController[]
@@ -156,8 +158,12 @@ export function parseWindowsProbe(json: string): WindowsProbe {
   }
   const pfObject = asObject(root['pf'])
   const pf = pfObject ? Object.fromEntries(Object.entries(pfObject).map(([k, v]) => [k, v === true])) : null
+  const installed = asNumber(root['installedBytes'])
   const build = asNumber(root['build']) ?? asNumber(os?.BuildNumber) ?? 0
   return {
+    ...(installed && Number.isSafeInteger(installed) && installed >= 2 ** 20
+      ? { installedMemoryMiB: Math.floor(installed / 2 ** 20) }
+      : {}),
     video,
     classKeys,
     cpu,

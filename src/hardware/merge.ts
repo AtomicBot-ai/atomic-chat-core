@@ -186,6 +186,7 @@ export interface AssembleInput {
   osType: OsType
   osName: string
   totalMemoryMiB: number
+  installedMemoryMiB?: number
   gpus: GpuInfo[]
 }
 
@@ -203,6 +204,7 @@ export function assembleSystemInfo(input: AssembleInput): SystemInfo {
     os_type: input.osType,
     os_name: input.osName,
     total_memory: input.totalMemoryMiB,
+    ...(input.installedMemoryMiB && { installed_memory: input.installedMemoryMiB }),
     gpus: input.gpus,
   }
 }

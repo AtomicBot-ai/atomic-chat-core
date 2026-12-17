@@ -96,6 +96,7 @@ export async function probeWindows(deps: ProbeDeps): Promise<HardwareProbeResult
       osType: 'windows',
       osName: (probe && osName(probe)) ?? 'Windows',
       totalMemoryMiB: common.totalMemoryMiB,
+      ...(probe?.installedMemoryMiB && { installedMemoryMiB: probe.installedMemoryMiB }),
       gpus: merged.gpus,
     }),
     warnings,

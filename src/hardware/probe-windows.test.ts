@@ -42,6 +42,29 @@ const blocked = failed(1, 'Program blocked by group policy.')
 const hybrid = () => ok(readHardwareFixture('windows-probe-hybrid-rtx4090-uhd770.json'))
 
 describe('probeWindows', () => {
+  it('keeps the physical N1X capacity separate from RAM visible to Windows', async () => {
+    const deps = fakeProbeDeps({
+      platform: 'win32',
+      arch: 'arm64',
+      totalmem: 34556526592,
+      tools: {
+        'powershell.exe': ok(
+          JSON.stringify({
+            installedBytes: 68719476736,
+            cpu: { Name: 'NVIDIA RTX Spark N1X (6144-core GPU, 20-core CPU)' },
+            video: { Name: 'NVIDIA RTX Spark N1X', PNPDeviceID: 'PCI\\VEN_10DE&DEV_1234' },
+          })
+        ),
+      },
+    })
+    expect((await probeWindows(deps)).info).toMatchObject({
+      os_type: 'windows',
+      installed_memory: 65536,
+      total_memory: Math.floor(34556526592 / 2 ** 20),
+      cpu: { name: 'NVIDIA RTX Spark N1X (6144-core GPU, 20-core CPU)' },
+    })
+  })
+
   it('assembles the hybrid desktop from one PowerShell run and nvidia-smi, both in parallel', async () => {
     const deps = fakeProbeDeps({
       platform: 'win32',
