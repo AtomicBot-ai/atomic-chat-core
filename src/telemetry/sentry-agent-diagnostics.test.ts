@@ -231,3 +231,87 @@ describe('MLX install probe bounded diagnostics', () => {
     expect(error.message).toBe('The downloaded mlx-server does not run on this Mac.')
   })
 })
+
+describe('decision start bounded diagnostics', () => {
+  const route = { component: 'http', operation: 'request' } as const
+
+  it('tags a decision start stopped by an unload, a shutdown refusal and an absent module apart', () => {
+    // The three origins share the code DECISION_UNAVAILABLE and answer 503 the same way, so the
+    // scrubbed event ("http request: unknown") cannot say which one fired. The message names it.
+    const cases = [
+      ['The decision model start was stopped.', 'DECISION_START_STOPPED', 'src/decision/process.ts'],
+      ['The core is shutting down.', 'DECISION_SHUTDOWN_REFUSAL', 'src/decision/service.ts'],
+      [
+        'The decision model is not available in this core.',
+        'DECISION_MODULE_ABSENT',
+        'src/server/control/routes/decision.ts',
+      ],
+    ] as const
+
+    for (const [message, expectedCode] of cases) {
+      const error = new AtomicCoreError('DECISION_UNAVAILABLE', message, '/private/fixture/decision')
+      const diagnostic = classifyFailure(error, route)
+      const tags = diagnosticTags(error, diagnostic)
+
+      expect(tags).toMatchObject({
+        diagnostic_version: 'core-v1',
+        component: 'http',
+        operation: 'request',
+        failure_category: 'unknown',
+        failure_reason: 'unknown',
+        cause_code: 'DECISION_UNAVAILABLE',
+        diagnostic_code: expectedCode,
+      })
+      // Only finite facts leave: never the message, the details or a user path.
+      expect(JSON.stringify(tags)).not.toContain('/private')
+      expect(JSON.stringify(tags)).not.toContain(message)
+      expect(error.toJSON()).toEqual({
+        code: 'DECISION_UNAVAILABLE',
+        message,
+        details: '/private/fixture/decision',
+      })
+    }
+  })
+
+  it('keeps an unmapped decision failure private, cycle-safe and reported as before', () => {
+    // A real engine death uses the same code with another message: it must stay untagged so the
+    // report keeps its unknown reason and still arrives at error level.
+    const exit = new AtomicCoreError(
+      'DECISION_UNAVAILABLE',
+      'The decision model exited unexpectedly with code 1.',
+      '/private/fixture/model: exit code 1'
+    )
+    const exitTags = diagnosticTags(exit, classifyFailure(exit, route))
+    expect(exitTags['diagnostic_code']).toBeUndefined()
+    expect(JSON.stringify(exitTags)).not.toContain('/private')
+    expect(JSON.stringify(exitTags)).not.toContain('exited unexpectedly')
+
+    const cycleA = Object.assign(new Error('/private/fixture/decision-a'), { code: 'PRIVATE_CODE' })
+    const cycleB = new AtomicCoreError(
+      'DECISION_UNAVAILABLE',
+      'The decision model start was stopped.',
+      undefined,
+      { cause: cycleA }
+    )
+    cycleA.cause = cycleB
+    const cycleTags = diagnosticTags(cycleB, classifyFailure(cycleB, route))
+    expect(cycleTags).toMatchObject({ diagnostic_code: 'DECISION_START_STOPPED' })
+    expect(cycleTags['diagnostic_cause_code']).toBeUndefined()
+    expect(JSON.stringify(cycleTags)).not.toContain('PRIVATE_CODE')
+    expect(JSON.stringify(cycleTags)).not.toContain('/private')
+
+    const capture = vi.fn()
+    const observe = failureObserver({ capture })
+    observe(exit, route)
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(capture).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'operation',
+        error: exit,
+        level: 'error',
+      })
+    )
+    expect(exit.code).toBe('DECISION_UNAVAILABLE')
+    expect(exit.message).toBe('The decision model exited unexpectedly with code 1.')
+  })
+})
