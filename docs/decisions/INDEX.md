@@ -374,3 +374,4 @@ add a new one that says which record it supersedes.
 - **2026-12-15** — [Skip repeat weight hashing on Atomic Engine loads](2026-12-15-atomic-engine-weight-checks.md)
 - **2026-12-16** — [Launch marked RTX Spark installs with NVIDIA recipes](2026-12-16-rtx-spark.md)
 - **2026-12-17** — [Identify RTX Spark independently of Windows-visible RAM](2026-12-17-rtx-spark-memory.md)
+- [Tell the three DECISION_UNAVAILABLE origins apart in existing events](2026-12-18-tell-apart-decision-start-stops.md)
