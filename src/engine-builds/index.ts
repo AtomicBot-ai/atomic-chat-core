@@ -17,5 +17,10 @@ export { parseSplashManifest, splashHostRequirement } from './splash-manifest.js
 export { readStrataBuilds, verifyStrataBundle } from './strata-install.js'
 export type { Build } from './engines.js'
 
-export { atomicDevice, parseAtomicManifest, atomicEngineDescriptor } from './atomic-engine.js'
+export {
+  atomicDevice,
+  parseAtomicManifest,
+  atomicEngineDescriptor,
+  QWEN_DRAFT_FILES,
+} from './atomic-engine.js'
 export type { AtomicVariant, AtomicQuant, AtomicFilePin } from './atomic-engine.js'

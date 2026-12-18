@@ -48,7 +48,17 @@ export interface AtomicQuant {
   reasoning: boolean
   mtp: boolean
 }
+export const QWEN_DRAFT_FILES = ['config.json', 'model.safetensors'] as const
+const draftRepo = 'AtomicChat/Qwen4-35B-A3B-Uncensored-GSQ-RCO-GGUF'
+interface DFlash2 {
+  'repo': string
+  'revision': string
+  'config.json': AtomicFilePin
+  'model.safetensors': AtomicFilePin
+  'LICENSE': AtomicFilePin
+}
 export interface AtomicVariant {
+  dflash2?: DFlash2
   target: string
   engine: Archive
   executable: string
@@ -163,6 +173,18 @@ function validVariant(v: unknown, adapter: number) {
     v.args.includes('{weights}') &&
     v.args.includes('{context}') &&
     argv(v.mtp_args) &&
+    (v.dflash2 === undefined ||
+      (typeof v.target === 'string' &&
+        v.target.endsWith('-cuda13') &&
+        v.mtp_args.length === 1 &&
+        v.mtp_args[0] === '--spec-auto' &&
+        record(v.dflash2) &&
+        v.dflash2.repo === draftRepo &&
+        typeof v.dflash2.revision === 'string' &&
+        /^[a-f0-9]{40}$/.test(v.dflash2.revision) &&
+        pin(v.dflash2.LICENSE) &&
+        pin(v.dflash2['config.json']) &&
+        pin(v.dflash2['model.safetensors']))) &&
     (v.mtp_off_args === undefined || argv(v.mtp_off_args))
   )
 }
@@ -347,12 +369,23 @@ export const atomicEngineDescriptor: EngineDescriptor<AtomicManifest> = {
     const r = selected?.atomicRelease ?? m.releases[0],
       v = r?.variants.find((v) => v.target === id)
     if (!v || !r) throw new Error('Missing Atomic Engine release variant.')
+    const draft = v.dflash2
     return [
       {
         ...v.engine,
         ...(!/\.(zip|tar\.gz)$/.test(v.engine.name) ? { singleExecutable: true } : {}),
         url: 'https://github.com/' + repo + '/releases/download/' + r.tag + '/' + v.engine.name,
       },
+      ...(draft
+        ? ([...QWEN_DRAFT_FILES, 'LICENSE'] as const).map((name) => ({
+            name,
+            url: `https://huggingface.co/${draft.repo}/resolve/${draft.revision}/dflash2/${name}`,
+            size: draft[name].size,
+            sha256: draft[name].sha256,
+            dataDirectory: 'dflash2',
+            unpackedBytes: 0,
+          }))
+        : []),
     ]
   },
   async probe(dir, ctx, id, selected, signal) {

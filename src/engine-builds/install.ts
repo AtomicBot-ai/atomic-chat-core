@@ -26,8 +26,10 @@ export interface BuildArchive {
   name: string
   sha256: string
   size: number
-  /** Exact expanded payload when the manifest supplies it. */
   singleExecutable?: boolean
+  /** A verified companion installed as data, without extraction or executable permissions. */
+  dataDirectory?: string
+  /** Exact expanded payload when the manifest supplies it. */
   unpackedBytes?: number
   archiveRoot?: string
 }
@@ -104,9 +106,20 @@ export async function installStaged(plan: StagedInstall): Promise<{ replaced: bo
         staging,
         items.map((item) => item.save_path)
       )
-    else
+    else {
+      const directories = new Set<string>()
       for (const [i, item] of items.entries()) {
         const asset = plan.archives[i]!
+        if (asset.dataDirectory) {
+          const dir = join(staging, asset.dataDirectory)
+          // Only write into a fresh directory, never into a link from an archive.
+          if (!directories.has(dir)) {
+            await mkdir(dir)
+            directories.add(dir)
+          }
+          await rename(item.save_path, join(dir, asset.name))
+          continue
+        }
         if (asset.singleExecutable) {
           const exe = join(staging, asset.name)
           await rename(item.save_path, exe)
@@ -126,6 +139,7 @@ export async function installStaged(plan: StagedInstall): Promise<{ replaced: bo
           )
         })
       }
+    }
     await rm(downloads, { recursive: true, force: true })
     plan.signal?.throwIfAborted()
     await plan.verify(staging)

@@ -448,6 +448,20 @@ the download-time verification policy. The native stdio adapter serves text chat
 streaming, reasoning and qualified tool calls through the authenticated core session. Selecting Atomic Engine for a public model ID
 requires an Atomic Engine session. An empty release manifest offers no installation.
 
+On Linux and Windows CUDA 13, a variant with `mtp_args: ["--spec-auto"]` can
+include `dflash2`. It pins the AtomicChat Qwen4 Uncensored RCO repository, a
+40-character revision and the size and SHA-256 of each file in `dflash2/`.
+Core installs `config.json`, `model.safetensors` and `LICENSE` under
+`<data>/atomic-engine/backends/<tag>/<target>/dflash2/` in the same transaction
+as the engine. The download size includes all three files. A failed transfer
+leaves the previous build in place.
+
+With MTP enabled, Core checks both runtime files against their pins before
+passing the directory to the Qwen4 worker via `--qwen4-dflash2`. It reuses
+verified digests for unchanged files within the process. Missing or invalid
+files leave Auto 3 with native decoding and embedded MTP. A forced reinstall
+restores the draft. Turning MTP off disables both draft methods.
+
 Adapter 3 can add `maya_executable` to an x86-64 CUDA 13 variant on Linux or Windows.
 The archive must contain both workers. The optional quant field `runtime: "maya-ds4"`
 selects the second one. Its `weights` pins follow shard order. `engram` (up to 32 files),

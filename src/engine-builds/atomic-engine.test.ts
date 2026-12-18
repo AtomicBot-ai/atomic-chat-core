@@ -236,3 +236,43 @@ it('accepts complete alternative weight sets only for existing quants on matchin
   ])
     expect(() => parse(invalid)).toThrow(/weight layout/)
 })
+
+it('pins the DFlash2 directory to one immutable CUDA Auto 3 revision', () => {
+  const dflash2 = {
+    'repo': 'AtomicChat/Qwen4-35B-A3B-Uncensored-GSQ-RCO-GGUF',
+    'revision': 'a'.repeat(40),
+    'LICENSE': { size: 11539, sha256: 'd'.repeat(64) },
+    'config.json': { size: 2072, sha256: 'b'.repeat(64) },
+    'model.safetensors': { size: 790326352, sha256: 'c'.repeat(64) },
+  }
+  const cuda = {
+    ...variant,
+    target: 'linux-x86_64-cuda13',
+    minimum_driver: '580.12',
+    gpu_architectures: ['sm_89'],
+    mtp_args: ['--spec-auto'],
+    dflash2,
+  }
+  const parse = (v: unknown) =>
+    parseAtomicManifest({ schema_version: 1, releases: [{ ...release, variants: [v] }] })
+  const assets = descriptor.archives(parse(cuda), cuda.target)
+  expect(assets.slice(1)).toEqual(
+    (['config.json', 'model.safetensors', 'LICENSE'] as const).map((name) => ({
+      url: `https://huggingface.co/${dflash2.repo}/resolve/${dflash2.revision}/dflash2/${name}`,
+      name,
+      dataDirectory: 'dflash2',
+      unpackedBytes: 0,
+      ...dflash2[name],
+    }))
+  )
+  expect(() => parse({ ...variant, dflash2 })).toThrow()
+  expect(() => parse({ ...cuda, mtp_args: [] })).toThrow()
+  for (const change of [
+    { revision: 'main' },
+    { repo: 'other/repo' },
+    { LICENSE: undefined },
+    { 'config.json': null },
+    { 'model.safetensors': {} },
+  ])
+    expect(() => parse({ ...cuda, dflash2: { ...dflash2, ...change } })).toThrow()
+})

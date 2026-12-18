@@ -182,3 +182,21 @@ describe('installStaged directory moves on Windows', () => {
     expect(vi.mocked(rename).mock.calls.filter(([from]) => from === staging)).toHaveLength(1)
   })
 })
+
+it('stages the DFlash2 files together as data beside the extracted worker', async () => {
+  const install = plan()
+  const names = ['config.json', 'model.safetensors']
+  for (const name of names)
+    install.archives.push({
+      name,
+      url: 'https://example.test/' + name,
+      sha256: 'a'.repeat(64),
+      size: 100,
+      dataDirectory: 'dflash2',
+      unpackedBytes: 0,
+    })
+  await installStaged(install)
+  for (const name of names)
+    expect(await readFile(join(install.target, 'dflash2', name))).toEqual(await readFile(archive))
+  expect(await readFile(join(install.target, 'server'), 'utf8')).toBe('new build')
+})

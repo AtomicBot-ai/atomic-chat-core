@@ -8,6 +8,7 @@ import { sha256File } from '../downloads/index.js'
 import type { DataLayout } from '../config/index.js'
 import {
   atomicDevice,
+  QWEN_DRAFT_FILES,
   type AtomicFilePin,
   type AtomicQuant,
   type AtomicVariant,
@@ -104,10 +105,8 @@ export function wireAtomicEngine(o: Options) {
   // Multiple revisions can have identical file sizes. Hash once per unchanged file on load,
   // never during Hub discovery. Keep whole layouts together even when revisions share a shard.
   const verified = new Map<string, { identity: string; digest: string }>()
-  async function matchWeights(q: AtomicQuant, paths: string[], recorded?: string, signal?: AbortSignal) {
-    let sets = weightSets(q).filter(
-      (set) => set.length === paths.length && (!recorded || set[0]?.sha256 === recorded.toLowerCase())
-    )
+  async function matchFiles(sets: AtomicFilePin[][], paths: string[], verifyOnLoad?: AbortSignal) {
+    sets = sets.filter((set) => set.length === paths.length)
     if (!sets.length) return
     // A rapid same-size rewrite can share both timestamps on Windows. Do not
     // retain digests for files in the current filesystem tick (up to 2s on FAT).
@@ -124,15 +123,15 @@ export function wireAtomicEngine(o: Options) {
           : undefined
       )
     }
-    if (!q.alternativeWeights || !signal) return sets[0]
+    if (!verifyOnLoad) return sets[0]
     for (const [i, path] of paths.entries()) {
-      signal.throwIfAborted()
+      verifyOnLoad.throwIfAborted()
       const identity = identities[i]
       const cached = verified.get(path)
       const digest =
         identity && cached?.identity === identity
           ? cached.digest
-          : await sha256File(path, signal, 4 * 1024 * 1024)
+          : await sha256File(path, verifyOnLoad, 4 * 1024 * 1024)
       sets = sets.filter((set) => set[i]!.sha256 === digest)
       if (!sets.length) return
       if (identity) verified.set(path, { identity, digest })
@@ -175,7 +174,9 @@ export function wireAtomicEngine(o: Options) {
         if (await matchesFile(path, draft)) inputs.dspark = path
       }
     }
-    const weights = await matchWeights(q, shards, entry.yml.model_sha256, signal)
+    const recorded = entry.yml.model_sha256?.toLowerCase()
+    const layouts = weightSets(q).filter((set) => !recorded || set[0]?.sha256 === recorded)
+    const weights = await matchFiles(layouts, shards, q.alternativeWeights ? signal : undefined)
     if (!weights) return
     return {
       ...(maya ? { runtime: q.runtime, inputs } : {}),
@@ -322,11 +323,22 @@ export function wireAtomicEngine(o: Options) {
       } else {
         if (Object.keys(requested).length)
           throw new AtomicCoreError('INVALID_ARGUMENT', 'Maya tuning requires a DeepSeek model.')
-        const draftArgs =
-          settings.mtp !== false && model.capabilities.mtp ? v.mtp_args : (v.mtp_off_args ?? [])
+        const drafting = settings.mtp !== false && model.capabilities.mtp
+        const draftArgs = drafting ? v.mtp_args : (v.mtp_off_args ?? [])
         args = ['--serve', ...v.args, ...draftArgs].map((arg) =>
           arg === '{weights}' ? model.path : arg === '{context}' ? String(context) : arg
         )
+        const draft = v.dflash2
+        if (drafting && draft && draftArgs.includes('--spec-auto')) {
+          // Older installers can have the same build without its optional draft.
+          const dir = join(build.dir, 'dflash2')
+          const pins = QWEN_DRAFT_FILES.map((name) => draft[name])
+          const paths = QWEN_DRAFT_FILES.map((name) => join(dir, name))
+          const valid = await matchFiles([pins], paths, signal).catch(() => undefined)
+          signal.throwIfAborted()
+          if (valid) args.push('--qwen4-dflash2', dir)
+          else o.log?.('warn', 'DFlash2 missing or invalid. Auto 3 will use native decoding or MTP.')
+        }
       }
       const native = (o.native ?? ((...args) => new AtomicProcess(...args)))(
         exe,

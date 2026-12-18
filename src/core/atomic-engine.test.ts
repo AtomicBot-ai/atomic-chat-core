@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
-import { stat, writeFile } from 'node:fs/promises'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
 import type * as Fs from 'node:fs/promises'
 import { gguf as mayaGguf, shard, tokens as mayaTokens } from '../../test/fixtures/atomic-engine/maya.js'
 import { resolve } from 'node:path'
@@ -11,6 +11,7 @@ import fixture from '../../test/fixtures/atomic-engine/manifest.json' with { typ
 import { makeTmpDataFolder } from '../../test/helpers/tmp-data-folder.js'
 import { parseAtomicManifest, type Build } from '../engine-builds/index.js'
 import type { StrataHostFacts } from '../runtime/strata/index.js'
+import * as downloads from '../downloads/index.js'
 import { wireAtomicEngine } from './atomic-engine.js'
 
 // Reproduce a filesystem that reports both writes in one timestamp tick.
@@ -37,7 +38,12 @@ const metal: StrataHostFacts = {
 async function setup(
   overrides: Partial<Parameters<typeof wireAtomicEngine>[0]> = {},
   fixtureWeights = false,
-  draftArgs: Partial<Pick<typeof variant, 'mtp_args' | 'mtp_off_args'>> = {},
+  draftArgs: Partial<
+    Pick<
+      typeof variant,
+      'mtp_args' | 'mtp_off_args' | 'dflash2' | 'target' | 'gpu_architectures' | 'minimum_driver'
+    >
+  > = {},
   contextLimit = variant.quants[0]!.context_length
 ) {
   const data = await makeTmpDataFolder()
@@ -485,6 +491,125 @@ it('rechecks freshly written GGUFs when two writes share the same file timestamp
     await expect(runtime.load(id)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
     expect(native).toHaveBeenCalledTimes(1)
   } finally {
+    sameTick.clear()
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})
+
+async function setupDFlash2() {
+  const native = vi.fn(() => {
+    throw new Error('captured Auto 3 launch')
+  })
+  const engine = await setup(
+    {
+      native,
+      platform: 'linux',
+      facts: async () => ({
+        os: 'linux',
+        arch: 'x64',
+        glibcVersion: '2.35',
+        ramBytes: 64e9,
+        devices: [
+          {
+            id: 'cuda:0',
+            ordinal: 0,
+            vendor: 'nvidia',
+            architecture: 'sm_89',
+            driverVersion: '580.40',
+            memoryBytes: 24e9,
+            unified: false,
+          },
+        ],
+      }),
+    },
+    true,
+    {
+      target: 'linux-x86_64-cuda13',
+      minimum_driver: '580.12',
+      gpu_architectures: ['sm_89'],
+      mtp_args: ['--spec-auto'],
+      mtp_off_args: ['--no-draft'],
+      dflash2: {
+        'repo': 'AtomicChat/Qwen4-35B-A3B-Uncensored-GSQ-RCO-GGUF',
+        'revision': 'a'.repeat(40),
+        'LICENSE': { size: 11539, sha256: 'd'.repeat(64) },
+        'config.json': pinBytes('{}'),
+        'model.safetensors': pinBytes('draft'),
+      },
+    }
+  )
+  return { ...engine, native }
+}
+
+it.each([
+  { content: 'draft', mtp: true, attach: true },
+  { content: 'wrong', mtp: true, attach: false },
+  { content: 'draft', config: '[]', mtp: true, attach: false },
+  { content: undefined, mtp: true, attach: false },
+  { content: 'draft', mtp: false, attach: false },
+])(
+  'gates Auto 3 DFlash2 on the installed pin and MTP setting %j',
+  async ({ content, config, mtp, attach }) => {
+    const { data, runtime, native } = await setupDFlash2()
+    try {
+      await data.writeModel(id, {}, { ggufBytes: gguf })
+      const path = resolve(data.root, 'dflash2')
+      await mkdir(path)
+      await writeFile(resolve(path, 'config.json'), config ?? '{}')
+      if (content) await writeFile(resolve(path, 'model.safetensors'), content)
+      await expect(runtime.load(id, { overrides: { mtp } })).rejects.toThrow('captured Auto 3 launch')
+      expect(native.mock.calls[0]).toEqual([
+        expect.any(String),
+        [
+          '--serve',
+          '--model',
+          expect.any(String),
+          '--max-context',
+          '8192',
+          mtp ? '--spec-auto' : '--no-draft',
+          ...(attach ? ['--qwen4-dflash2', path] : []),
+        ],
+        8192,
+        'linux',
+        {},
+        0,
+      ])
+    } finally {
+      await runtime.shutdown()
+      await data.cleanup()
+    }
+  }
+)
+
+it('reuses unchanged DFlash2 digests and drops the draft after a same-size replacement', async () => {
+  const { data, runtime, native } = await setupDFlash2()
+  const sha = vi.spyOn(downloads, 'sha256File')
+  try {
+    await data.writeModel(id, {}, { ggufBytes: gguf })
+    const dir = resolve(data.root, 'dflash2')
+    const file = resolve(dir, 'model.safetensors')
+    await mkdir(dir)
+    await writeFile(resolve(dir, 'config.json'), '{}')
+    await writeFile(file, 'draft')
+    // Simulate an existing install outside the filesystem's two-second timestamp window.
+    const stable = await stat(file, { bigint: true })
+    stable.mtimeMs = stable.ctimeMs = 1n
+    sameTick.set(file, stable)
+    const reads = () => sha.mock.calls.filter(([path]) => path === file).length
+    const load = () => expect(runtime.load(id)).rejects.toThrow('captured Auto 3 launch')
+    await load()
+    await load()
+    expect(reads()).toBe(1)
+    expect(native.mock.calls[1]).toContainEqual(expect.arrayContaining(['--qwen4-dflash2', dir]))
+    sameTick.delete(file)
+    await writeFile(file, 'wrong')
+    await load()
+    expect(reads()).toBe(2)
+    expect(native.mock.calls[2]).toContainEqual(expect.arrayContaining(['--spec-auto']))
+    expect(native.mock.calls[2]).not.toContainEqual(expect.arrayContaining(['--qwen4-dflash2']))
+  } finally {
+    sha.mockRestore()
     sameTick.clear()
     await runtime.shutdown()
     await data.cleanup()
