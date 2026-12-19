@@ -375,3 +375,4 @@ add a new one that says which record it supersedes.
 - **2026-12-16** — [Launch marked RTX Spark installs with NVIDIA recipes](2026-12-16-rtx-spark.md)
 - **2026-12-17** — [Identify RTX Spark independently of Windows-visible RAM](2026-12-17-rtx-spark-memory.md)
 - **2026-12-18** — [Share a pinned DFlash2 draft within each CUDA build](2026-12-18-qwen4-auto3-dflash2.md)
+- [The engine disk preflight charges what a build writes](2026-12-19-engine-disk-preflight-charges-what-a-build-writes.md)
