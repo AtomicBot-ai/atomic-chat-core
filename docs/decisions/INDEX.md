@@ -11,6 +11,10 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-22** — [Use the Nano worker’s active context length](2026-12-22-nano-context.md)
+
+- **2026-12-21** — [Select Nano Auto through the CUDA 13 manifest](2026-12-21-nano-cuda-auto.md)
+
 - **2026-12-17** — [Check the merged tree and release candidate before shipping](2026-12-17-check-candidate-integrity.md)
 
 - **2026-12-16** — [Replace diffusion and ChatGPT request adapters](2026-12-16-replace-diffusion-and-chatgpt-adapters.md)

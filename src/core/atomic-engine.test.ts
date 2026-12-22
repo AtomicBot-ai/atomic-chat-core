@@ -5,7 +5,8 @@ import type * as Fs from 'node:fs/promises'
 import { gguf as mayaGguf, shard, tokens as mayaTokens } from '../../test/fixtures/atomic-engine/maya.js'
 import { resolve } from 'node:path'
 import { AtomicProcess } from '../runtime/atomic-engine/index.js'
-import { gguf } from '../../test/fixtures/atomic-engine/tokenizer.js'
+import { alphabet, gguf, merges } from '../../test/fixtures/atomic-engine/tokenizer.js'
+import { buildGguf } from '../../test/helpers/gguf-builder.js'
 import { expect, it, vi } from 'vitest'
 import fixture from '../../test/fixtures/atomic-engine/manifest.json' with { type: 'json' }
 import { makeTmpDataFolder } from '../../test/helpers/tmp-data-folder.js'
@@ -399,7 +400,7 @@ done
   }
 )
 
-const pinBytes = (text: string) => ({
+const pinBytes = (text: string | Buffer) => ({
   size: Buffer.byteLength(text),
   sha256: createHash('sha256').update(text).digest('hex'),
 })
@@ -615,3 +616,268 @@ it('reuses unchanged DFlash2 digests and drops the draft after a same-size repla
     await data.cleanup()
   }
 })
+
+async function setupNano(
+  split = false,
+  window = 32768,
+  weights: Buffer = Buffer.from('first'),
+  ready?: number
+) {
+  const native = vi.fn(() => {
+    throw new Error('captured native launch')
+  })
+  const name = 'Lab/Nano'
+  const draft = 'trusted123'
+  const quant = {
+    ...variant.quants[0]!,
+    model_id: name,
+    runtime: 'nemochonk' as const,
+    dflash2: pinBytes(draft),
+    context_length: window,
+    reasoning: true,
+    tools: false,
+    mtp: false,
+    weights: split ? [pinBytes('first'), pinBytes('last')] : [pinBytes(weights)],
+  }
+  const cuda = {
+    ...variant,
+    target: 'linux-x86_64-cuda13',
+    minimum_driver: '580.65',
+    gpu_architectures: ['sm_120'],
+    quants: [quant],
+    mtp_args: ['--spec-auto'],
+    mtp_off_args: ['--no-draft'],
+    dflash2: {
+      'repo': 'AtomicChat/Qwen4-35B-A3B-Uncensored-GSQ-RCO-GGUF',
+      'revision': 'a'.repeat(40),
+      'LICENSE': pinBytes('license'),
+      'config.json': pinBytes('{}'),
+      'model.safetensors': pinBytes('qwen4'),
+    },
+  }
+  const { data, runtime, check } = await setup({
+    native:
+      ready === undefined
+        ? native
+        : (_exe, args, context, platform) =>
+            new AtomicProcess(
+              process.execPath,
+              [resolve('test/fixtures/atomic-engine/native.cjs'), ...args],
+              context,
+              platform,
+              { ...process.env, FIXTURE_NANO_CONTEXT: String(ready) }
+            ),
+    platform: 'linux',
+    facts: async () => ({
+      os: 'linux',
+      arch: 'x64',
+      glibcVersion: '2.40',
+      ramBytes: 64e9,
+      devices: [
+        {
+          id: 'gpu0',
+          unified: false,
+          vendor: 'nvidia',
+          ordinal: 0,
+          architecture: 'sm_120',
+          driverVersion: '595.91',
+          memoryBytes: 32e9,
+        },
+      ],
+    }),
+    build: async () => ({
+      dir: data.root,
+      tag: release.tag,
+      backend_id: cuda.target,
+      origin: 'downloaded',
+      installed_at_ms: 0,
+      published_at: null,
+      atomicVariant: cuda,
+    }),
+  })
+  return { data, runtime, check, name, native, draft }
+}
+
+it('routes Nano to the pinned Auto worker and honors the context bound', async () => {
+  const { data, runtime, check, name, native, draft } = await setupNano()
+  try {
+    const dir = await data.writeModel(name, {}, { ggufBytes: Buffer.from('first') })
+    expect((await check({})).models).toMatchObject([
+      {
+        runtime: 'nemochonk',
+        contextPlan: { recommendedCtx: 32768 },
+        capabilities: { tools: false, mtp: false, reasoning: true },
+      },
+    ])
+    await expect(runtime.load(name, { overrides: { context_length: 32769 } })).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+    })
+    await expect(runtime.load(name)).rejects.toThrow('captured native launch')
+    expect(native).toHaveBeenLastCalledWith(
+      expect.any(String),
+      ['--serve', '--model', expect.any(String), '--auto', '--max-context', '32768'],
+      32768,
+      'linux',
+      {},
+      0
+    )
+    await mkdir(resolve(dir, 'dflash2'))
+    await writeFile(resolve(dir, 'dflash2', 'model.safetensors'), 'unverified')
+    await expect(runtime.load(name, { overrides: { context_length: 8192 } })).rejects.toThrow(
+      'captured native launch'
+    )
+    expect(native).toHaveBeenLastCalledWith(
+      expect.any(String),
+      ['--serve', '--model', expect.any(String), '--auto', '--max-context', '8192', '--no-draft'],
+      8192,
+      'linux',
+      {},
+      0
+    )
+    await writeFile(resolve(dir, 'dflash2', 'model.safetensors'), draft)
+    await expect(runtime.load(name)).rejects.toThrow('captured native launch')
+    expect(native).toHaveBeenLastCalledWith(
+      expect.any(String),
+      ['--serve', '--model', expect.any(String), '--auto', '--max-context', '32768'],
+      32768,
+      'linux',
+      {},
+      0
+    )
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})
+
+it('checks every Nano shard on load and keeps the Qwen draft separate from a sibling Nano draft', async () => {
+  const { data, runtime, check, name, native } = await setupNano(true)
+  try {
+    const dir = await data.writeModel(
+      name,
+      { model_path: 'llamacpp/models/' + name + '/weights/nano-00001-of-00002.gguf' },
+      { ggufBytes: Buffer.from('first') }
+    )
+    const second = resolve(dir, 'weights/nano-00002-of-00002.gguf')
+    await writeFile(second, 'fake')
+    expect((await check({})).models).toMatchObject([{ id: name, sizeBytes: 9 }])
+    await expect(runtime.load(name)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
+    expect(native).not.toHaveBeenCalled()
+    await writeFile(second, 'last')
+    await mkdir(resolve(data.root, 'dflash2'))
+    await writeFile(resolve(data.root, 'dflash2/model.safetensors'), 'qwen4')
+    await mkdir(resolve(dir, 'dflash2'))
+    await writeFile(resolve(dir, 'dflash2/model.safetensors'), 'unverified')
+    await expect(runtime.load(name)).rejects.toThrow('captured native launch')
+    expect(native).toHaveBeenLastCalledWith(
+      expect.any(String),
+      [
+        '--serve',
+        '--model',
+        resolve(dir, 'weights/nano-00001-of-00002.gguf'),
+        '--auto',
+        '--max-context',
+        '32768',
+        '--no-draft',
+      ],
+      32768,
+      'linux',
+      {},
+      0
+    )
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})
+
+it('passes the Nano manifest ceiling only for Auto and keeps fixed windows strict', async () => {
+  const { data, runtime, name, native, check } = await setupNano(false, 1_048_576)
+  try {
+    await data.writeModel(name, {}, { ggufBytes: Buffer.from('first') })
+    expect((await check({})).models[0]).toMatchObject({ contextPlan: { recommendedCtx: 1_048_576 } })
+    await expect(runtime.load(name, { overrides: { context_length: 0 } })).rejects.toThrow(
+      'captured native launch'
+    )
+    expect(native).toHaveBeenLastCalledWith(
+      expect.any(String),
+      ['--serve', '--model', expect.any(String), '--auto', '--context-cap', '1048576'],
+      { cap: 1_048_576 },
+      'linux',
+      {},
+      0
+    )
+    await expect(runtime.load(name, { overrides: { context_length: 262144 } })).rejects.toThrow(
+      'captured native launch'
+    )
+    expect(native).toHaveBeenLastCalledWith(
+      expect.any(String),
+      ['--serve', '--model', expect.any(String), '--auto', '--max-context', '262144'],
+      262144,
+      'linux',
+      {},
+      0
+    )
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})
+
+it.each([131072, 262144, 1_048_576])(
+  'uses the Nano READY window of %i for routing and HTTP',
+  async (ready) => {
+    const controls = [
+      '<s>',
+      '</s>',
+      '[SYSTEM_PROMPT]',
+      '[/SYSTEM_PROMPT]',
+      '[MODEL_SETTINGS]',
+      '[/MODEL_SETTINGS]',
+      '[INST]',
+      '[/INST]',
+      '[THINK]',
+      '[/THINK]',
+    ]
+    const words = [...controls, ...alphabet]
+    const weights = buildGguf({
+      tensors: [],
+      metadata: {
+        'general.architecture': 'nemochonk',
+        'tokenizer.ggml.pre': 'tekken-num3',
+        'tokenizer.ggml.model': 'gpt2',
+        'tokenizer.ggml.tokens': { strings: words },
+        'tokenizer.ggml.token_type': { uints: words.map((_, i) => (i < controls.length ? 3 : 1)) },
+        'tokenizer.ggml.merges': { strings: merges },
+        'tokenizer.ggml.eos_token_id': 2,
+      },
+    })
+    const { data, runtime, name, check } = await setupNano(false, 1_048_576, weights, ready)
+    try {
+      await data.writeModel(name, {}, { ggufBytes: weights })
+      const session = await runtime.load(name)
+      expect((await check({})).models[0]).toMatchObject({ activeContextLength: ready })
+      const headers = { authorization: 'Bearer ' + session.api_key }
+      const base = 'http://127.0.0.1:' + session.port + '/v1/'
+      expect(await (await fetch(base + 'models', { headers })).json()).toMatchObject({
+        data: [{ context_length: ready }],
+      })
+      const send = (size: number) =>
+        fetch(base + 'chat/completions', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: name,
+            max_tokens: 2,
+            messages: [{ role: 'user', content: 'x '.repeat(size / 2) }],
+          }),
+        })
+      expect((await send(ready - 128)).status).toBe(200)
+      expect(await (await send(ready)).json()).toMatchObject({ error: { code: 'context_length_exceeded' } })
+    } finally {
+      await runtime.shutdown()
+      await data.cleanup()
+    }
+  },
+  15000
+)

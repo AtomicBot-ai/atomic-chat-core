@@ -27,3 +27,22 @@ it.each(['cancel', 'crash'])('ends pending stdio generation on %s and reaps the 
     expect(await native.stop()).toBe(true)
   }
 })
+
+it.each([1, 262145])('refuses Nano READY outside its negotiated bounds (%i)', async (ready) => {
+  const native = new AtomicProcess(
+    process.execPath,
+    [resolve('test/fixtures/atomic-engine/native.cjs'), '--serve', '--context-cap', '262144'],
+    { cap: 262144 },
+    process.platform,
+    { ...process.env, FIXTURE_NANO_CONTEXT: String(ready) }
+  )
+  try {
+    await native.start(2000)
+    const deadline = AbortSignal.timeout(3000)
+    while ((await native.status()).state === 'starting') await delay(10, undefined, { signal: deadline })
+    expect(['failed', 'stopped']).toContain((await native.status()).state)
+    expect(() => native.contextLength).toThrow('not ready')
+  } finally {
+    await native.stop()
+  }
+})

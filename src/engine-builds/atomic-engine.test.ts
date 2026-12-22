@@ -276,3 +276,48 @@ it('pins the DFlash2 directory to one immutable CUDA Auto 3 revision', () => {
   ])
     expect(() => parse({ ...cuda, dflash2: { ...dflash2, ...change } })).toThrow()
 })
+
+it.each(['linux', 'windows'])('gates Nano Auto behind the CUDA 13 v4 adapter on %s', (os) => {
+  const nano = {
+    ...variant.quants[0]!,
+    model_id: 'Lab/Nano',
+    runtime: 'nemochonk',
+    dflash2: variant.quants[0]!.weights[0]!,
+    context_length: 32768,
+    reasoning: true,
+    tools: false,
+    mtp: false,
+  }
+  const cuda = {
+    ...variant,
+    target: os + '-x86_64-cuda13',
+    minimum_driver: '580.65',
+    gpu_architectures: ['sm_89'],
+    quants: [nano],
+  }
+  const parse = (quant = {}, adapter_version = 4, target = cuda.target) =>
+    parseAtomicManifest({
+      schema_version: 1,
+      releases: [
+        { ...release, adapter_version, variants: [{ ...cuda, target, quants: [{ ...nano, ...quant }] }] },
+      ],
+    })
+  expect(parse().releases[0]?.variants[0]?.quants).toEqual([nano])
+  expect(parse({ context_length: 2_097_152 }).releases[0]?.variants[0]?.quants[0]?.context_length).toBe(
+    2_097_152
+  )
+  expect(() => parse({}, 3)).toThrow()
+  expect(() => parse({}, 4, os + '-x86_64-cuda12')).toThrow()
+  for (const bad of [
+    { context_length: 2_147_483_647 - 2048 + 1 },
+    { context_length: 1 },
+    { dflash2: { size: 1, sha256: 'bad' } },
+    { runtime: 'maya-ds4' },
+    { tools: true },
+    { mtp: true },
+    { reasoning: false },
+    { weights: [] },
+    { dspark: [] },
+  ])
+    expect(() => parse(bad)).toThrow()
+})
