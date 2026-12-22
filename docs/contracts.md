@@ -485,6 +485,29 @@ Core stages disposable derived files under
 `tensors.txt`, `engram.bin`, optional `vision.bin` and request-scoped `*.dsi` image files.
 See [local qualification](atomic-maya.md) for staging and testing.
 
+Adapter 4 keeps the earlier workers and accepts `runtime: "nemochonk"` on
+Windows and Linux x86-64 CUDA 13. The main executable must advertise
+`--nemochonk` and `--auto`. Each Nano quant pins the GGUF shards in order and
+declares `reasoning: true`, `tools: false`, `mtp: false` and a model window
+of at least two tokens within the worker’s signed index range. Core checks file sizes during discovery and SHA-256 on
+load. For limits above 32,768 the worker must advertise `--context-cap`.
+An unset or zero context passes that ceiling to Auto. CUDA chooses the window
+from GGUF metadata and available memory. Core checks the reported `READY`
+length against the ceiling and uses it for the session, `activeContextLength`,
+`/v1/models` and chat validation. Before load, Core shows the model window. Legacy entries up to 32,768 use their declared length. A positive
+setting always requests a fixed window and cannot silently shrink.
+
+Nano accepts text with an optional initial system message. Set
+`reasoning_effort` to `low` (default), `high` or `max`. Both streamed and
+ordinary chat responses separate `reasoning_content` from the final text.
+Images, tool calls and constrained output are unavailable.
+
+The optional per-quant `dflash2` pin contains `size` and `sha256` for a local
+`dflash2/model.safetensors` beside the GGUF or one directory above split
+weights. A mismatched or unpinned file disables drafting. Without a local
+file the worker can still use prompt lookup. The Qwen4 draft installed with
+the engine is separate. Core does not download the Nano draft.
+
 ## Splash additive control contract
 
 Splash engine builds use the `splash` engine ID with the `macos-arm64` build key. The core gates

@@ -2,7 +2,7 @@
   {
     "key": "context_length",
     "title": "Context length",
-    "description": "Auto selects a context window for the device memory, starting at 16K tokens and capped by the model and build. Changes apply on the next load.",
+    "description": "Auto selects a context window based on device memory and model and build limits. Changes apply on the next load.",
     "controllerType": "input",
     "controllerProps": {
       "value": 0,

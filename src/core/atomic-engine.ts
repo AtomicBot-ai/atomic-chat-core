@@ -1,6 +1,6 @@
 import { mayaLaunchOptions, parseMayaSettings } from '../settings/index.js'
 import { stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { freemem } from 'node:os'
 import { contextLengthExceededError } from '../server/public/index.js'
 import { AtomicCoreError } from '../contracts/index.js'
@@ -65,6 +65,11 @@ function contextPlan(
   quant: AtomicVariant['quants'][number],
   mtp: boolean
 ) {
+  if (quant.runtime === 'nemochonk') {
+    // Show the model window until READY reports the actual CUDA allocation.
+    const ctx = quant.context_length
+    return { recommendedCtx: ctx, maxCtx: ctx, trainedCtx: ctx, basis: 'gpu' as const }
+  }
   if (quant.runtime === 'maya-ds4') {
     // Most experts and Engram are file-backed. The worker validates larger explicit windows.
     const recommendedCtx = Math.min(
@@ -176,10 +181,13 @@ export function wireAtomicEngine(o: Options) {
     }
     const recorded = entry.yml.model_sha256?.toLowerCase()
     const layouts = weightSets(q).filter((set) => !recorded || set[0]?.sha256 === recorded)
-    const weights = await matchFiles(layouts, shards, q.alternativeWeights ? signal : undefined)
+    // Nano can be imported from a local GGUF, outside the verified downloader.
+    const verify = q.alternativeWeights || q.runtime === 'nemochonk'
+    const weights = await matchFiles(layouts, shards, verify ? signal : undefined)
     if (!weights) return
     return {
-      ...(maya ? { runtime: q.runtime, inputs } : {}),
+      ...(q.runtime ? { runtime: q.runtime } : {}),
+      ...(maya ? { inputs } : {}),
       id: entry.id,
       name: entry.yml.name,
       path: shards[0]!,
@@ -250,15 +258,20 @@ export function wireAtomicEngine(o: Options) {
       const requested = parseMayaSettings(opts.overrides ?? {}, true)
       if (!settings.dspark && (requested.dspark_conf !== undefined || requested.dspark_vram !== undefined))
         throw new AtomicCoreError('INVALID_ARGUMENT', 'DSpark tuning requires DSpark to be enabled.')
-      const model = await describe(v, await registry.get(modelId), device, settings.mtp !== false, signal)
+      const entry = await registry.get(modelId)
+      const model = await describe(v, entry, device, settings.mtp !== false, signal)
       signal.throwIfAborted()
       if (!model) return incompatible('The GGUF files do not match a supported Atomic Engine quantization.')
+      const nano = model.runtime === 'nemochonk'
       const configured = Number(settings.context_length ?? 0)
-      const context = configured === 0 ? model.contextPlan.recommendedCtx : configured
+      // Legacy Nano builds accept only exact windows up to 32K.
+      const negotiate = nano && configured === 0 && model.contextLength > 32768
+      const context =
+        configured === 0 ? (negotiate ? model.contextLength : model.contextPlan.recommendedCtx) : configured
       const timeout = Number(opts.timeoutSecs ?? settings.timeout ?? 300)
       if (
         !Number.isSafeInteger(context) ||
-        context < 1 ||
+        context < (nano ? 2 : 1) ||
         context > model.contextLength ||
         !Number.isSafeInteger(timeout) ||
         timeout < 1 ||
@@ -323,33 +336,63 @@ export function wireAtomicEngine(o: Options) {
       } else {
         if (Object.keys(requested).length)
           throw new AtomicCoreError('INVALID_ARGUMENT', 'Maya tuning requires a DeepSeek model.')
-        const drafting = settings.mtp !== false && model.capabilities.mtp
-        const draftArgs = drafting ? v.mtp_args : (v.mtp_off_args ?? [])
-        args = ['--serve', ...v.args, ...draftArgs].map((arg) =>
-          arg === '{weights}' ? model.path : arg === '{context}' ? String(context) : arg
-        )
-        const draft = v.dflash2
-        if (drafting && draft && draftArgs.includes('--spec-auto')) {
-          // Older installers can have the same build without its optional draft.
-          const dir = join(build.dir, 'dflash2')
-          const pins = QWEN_DRAFT_FILES.map((name) => draft[name])
-          const paths = QWEN_DRAFT_FILES.map((name) => join(dir, name))
-          const valid = await matchFiles([pins], paths, signal).catch(() => undefined)
-          signal.throwIfAborted()
-          if (valid) args.push('--qwen4-dflash2', dir)
-          else o.log?.('warn', 'DFlash2 missing or invalid. Auto 3 will use native decoding or MTP.')
+        if (nano) {
+          args = [
+            '--serve',
+            '--model',
+            model.path,
+            '--auto',
+            negotiate ? '--context-cap' : '--max-context',
+            String(context),
+          ]
+          // Mirror the worker's search, retaining its memory-based decision for a trusted file.
+          const pin = quantFor(v, entry)?.dflash2
+          const dir = dirname(model.path)
+          const roots = basename(model.path).includes('-of-') ? [dir, dirname(dir)] : [dir]
+          for (const root of roots) {
+            const draft = join(root, 'dflash2', 'model.safetensors')
+            const present = await stat(draft).then(
+              () => true,
+              (err: NodeJS.ErrnoException) => err.code !== 'ENOENT'
+            )
+            if (!present) continue
+            const trusted = pin && (await matchFiles([[pin]], [draft], signal).catch(() => undefined))
+            signal.throwIfAborted()
+            if (!trusted) {
+              o.log?.('warn', 'Ignoring unverified Nano DFlash2 weights.')
+              args.push('--no-draft')
+              break
+            }
+          }
+        } else {
+          const drafting = settings.mtp !== false && model.capabilities.mtp
+          const draftArgs = drafting ? v.mtp_args : (v.mtp_off_args ?? [])
+          args = ['--serve', ...v.args, ...draftArgs].map((arg) =>
+            arg === '{weights}' ? model.path : arg === '{context}' ? String(context) : arg
+          )
+          const draft = v.dflash2
+          if (drafting && draft && draftArgs.includes('--spec-auto')) {
+            // Older installers can have the same build without its optional draft.
+            const dir = join(build.dir, 'dflash2')
+            const pins = QWEN_DRAFT_FILES.map((name) => draft[name])
+            const paths = QWEN_DRAFT_FILES.map((name) => join(dir, name))
+            const valid = await matchFiles([pins], paths, signal).catch(() => undefined)
+            signal.throwIfAborted()
+            if (valid) args.push('--qwen4-dflash2', dir)
+            else o.log?.('warn', 'DFlash2 missing or invalid. Auto 3 will use native decoding or MTP.')
+          }
         }
       }
       const native = (o.native ?? ((...args) => new AtomicProcess(...args)))(
         exe,
         args,
-        context,
+        negotiate ? { cap: context } : context,
         o.platform,
         launchEnv,
         device.ordinal,
         ...(worker ? ([worker] as const) : ([] as const))
       )
-      const tokenizer = await QwenTokenizer.load(model.path, !!maya)
+      const tokenizer = await QwenTokenizer.load(model.path, !!maya, nano)
       return {
         build: build.dir,
         gpuId: device.id,
@@ -363,11 +406,21 @@ export function wireAtomicEngine(o: Options) {
           ],
           tools: model.capabilities.tools,
           structuredOutput: false,
-          contextLength: context,
+          get contextLength() {
+            return negotiate ? native.contextLength : context
+          },
           mapError: contextLengthExceededError,
         },
         expose: () =>
-          exposeAtomicEngine(native, tokenizer, modelId, context, model.capabilities, o.trustedHosts, worker),
+          exposeAtomicEngine(
+            native,
+            tokenizer,
+            modelId,
+            negotiate ? native.contextLength : context,
+            model.capabilities,
+            o.trustedHosts,
+            worker
+          ),
       }
     },
   })

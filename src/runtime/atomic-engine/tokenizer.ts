@@ -17,7 +17,31 @@ const deepseekStages = [
   /([\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff]+)/gu,
   /([!-/:-@[-\x60{-~][A-Za-z]+|[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+| ?[\p{P}\p{S}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+)/gu,
 ]
-function pieces(text: string, deepseek: boolean) {
+// Tekken splits case transitions and groups long numbers from the right.
+const tekken =
+  /[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}+| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+/gu
+const nanoControls = [
+  '<s>',
+  '</s>',
+  '[SYSTEM_PROMPT]',
+  '[/SYSTEM_PROMPT]',
+  '[MODEL_SETTINGS]',
+  '[/MODEL_SETTINGS]',
+  '[INST]',
+  '[/INST]',
+  '[THINK]',
+  '[/THINK]',
+]
+function pieces(text: string, deepseek: boolean, nano: boolean) {
+  if (nano)
+    return (text.match(tekken) ?? []).flatMap((piece) => {
+      if (!/^\p{N}{4}/u.test(piece)) return [piece]
+      const digits = Array.from(piece)
+      const head = digits.length % 3 || 3
+      const chunks = [digits.slice(0, head).join('')]
+      for (let i = head; i < digits.length; i += 3) chunks.push(digits.slice(i, i + 3).join(''))
+      return chunks
+    })
   if (!deepseek) return text.match(preToken) ?? []
   return deepseekStages.reduce((parts, re) => parts.flatMap((s) => s.split(re).filter(Boolean)), [text])
 }
@@ -29,33 +53,42 @@ export class QwenTokenizer {
     merges: string[],
     private readonly types: number[],
     private readonly end: Set<number>,
-    readonly deepseek = false
+    readonly deepseek = false,
+    readonly nano = false
   ) {
     if (!tokens.length || !merges.length || tokens.length !== types.length || !end.size)
       throw new Error('Incomplete Atomic Engine vocabulary.')
     this.ids = new Map(tokens.map((t, i) => [t, i]))
     this.ranks = new Map(merges.map((m, i) => [m, i]))
-    for (const token of deepseek
-      ? [
-          '<｜begin▁of▁sentence｜>',
-          '<｜end▁of▁sentence｜>',
-          '<｜System｜>',
-          '<｜User｜>',
-          '<｜Assistant｜>',
-          '<think>',
-          '</think>',
-          '｜DSML｜',
-        ]
-      : ['<|im_start|>', '<|im_end|>', '<think>', '</think>', '<tool_call>', '</tool_call>'])
+    for (const token of nano
+      ? nanoControls
+      : deepseek
+        ? [
+            '<｜begin▁of▁sentence｜>',
+            '<｜end▁of▁sentence｜>',
+            '<｜System｜>',
+            '<｜User｜>',
+            '<｜Assistant｜>',
+            '<think>',
+            '</think>',
+            '｜DSML｜',
+          ]
+        : ['<|im_start|>', '<|im_end|>', '<think>', '</think>', '<tool_call>', '</tool_call>'])
       this.control(token)
   }
-  static async load(path: string, deepseek = false) {
+  static async load(path: string, deepseek = false, nano = false) {
     const { metadata, arrays } = await readGgufMetadataFromFile(path, {
       chunkSize: 16 * 1024 * 1024,
       arrayKeys: new Set(['tokens', 'merges', 'token_type'].map((k) => prefix + k)),
     })
     if (
-      !(deepseek ? ['joyai-llm', 'deepseek3'] : ['qwen4']).includes(metadata[prefix + 'pre'] ?? '') ||
+      (nano &&
+        (deepseek ||
+          metadata['general.architecture'] !== 'nemochonk' ||
+          Number(metadata[prefix + 'eos_token_id']) !== 2)) ||
+      !(nano ? ['tekken-num3'] : deepseek ? ['joyai-llm', 'deepseek3'] : ['qwen4']).includes(
+        metadata[prefix + 'pre'] ?? ''
+      ) ||
       metadata[prefix + 'model'] !== 'gpt2'
     )
       throw new Error('Unsupported Atomic Engine tokenizer.')
@@ -68,7 +101,8 @@ export class QwenTokenizer {
           metadata[prefix + k + '_token_id'] === undefined ? [] : [Number(metadata[prefix + k + '_token_id'])]
         )
       ),
-      deepseek
+      deepseek,
+      nano
     )
   }
   control(text: string) {
@@ -78,7 +112,7 @@ export class QwenTokenizer {
   }
   encode(text: string): number[] {
     const out: number[] = []
-    for (const piece of pieces(text, this.deepseek)) {
+    for (const piece of pieces(text, this.deepseek, this.nano)) {
       let parts = Array.from(Buffer.from(piece), (b) => alphabet[b]!)
       const whole = this.ids.get(parts.join(''))
       if (!this.deepseek && whole !== undefined && this.types[whole] === 1) {
@@ -119,6 +153,8 @@ export class QwenTokenizer {
     if (this.end.has(id)) return Buffer.alloc(0)
     const token = this.tokens[id]
     if (token === undefined) throw new Error('Unknown token ID from Atomic Engine.')
+    if (this.nano && token === '[THINK]') return Buffer.from('<think>')
+    if (this.nano && token === '[/THINK]') return Buffer.from('</think>')
     if (this.types[id] !== 1) return Buffer.from(token)
     return Uint8Array.from(
       Array.from(token, (c) => {

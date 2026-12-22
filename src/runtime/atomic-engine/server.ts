@@ -22,6 +22,7 @@ import {
 import type { AtomicProcess } from './process.js'
 import { mayaPrompt, mayaToolCalls, dsml } from './maya-prompt.js'
 import { mayaPictures, type MayaWorker } from './maya-image.js'
+import { nanoPrompt } from './nano-prompt.js'
 import { qwenPrompt, qwenToolCall } from './prompt.js'
 import type { QwenTokenizer } from './tokenizer.js'
 
@@ -57,7 +58,11 @@ export async function exposeAtomicEngine(
         throw invalidRequest('Unknown Atomic Engine session model.', 'model')
       await lock.run(async () => {
         if (shutdown.signal.aborted || requestAborted(req, res)) return
-        const { chat, ids, thinking } = (maya ? mayaPrompt : qwenPrompt)(body, caps, tokenizer)
+        const { chat, ids, thinking } = (maya ? mayaPrompt : tokenizer.nano ? nanoPrompt : qwenPrompt)(
+          body,
+          caps,
+          tokenizer
+        )
         const abort = new AbortController()
         const signal = AbortSignal.any([abort.signal, shutdown.signal])
         const onClose = () => abort.abort()

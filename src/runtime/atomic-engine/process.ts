@@ -22,11 +22,17 @@ export class AtomicProcess {
   private closed: Promise<void> = Promise.resolve()
   private readyError = ''
   private readonly info = new Map<string, string>()
+  private negotiatedContext?: number
+  get contextLength() {
+    if (typeof this.context === 'number') return this.context
+    if (this.negotiatedContext === undefined) throw new Error('Nano context is not ready.')
+    return this.negotiatedContext
+  }
   private stderrTail = ''
   constructor(
     private readonly exe: string,
     private readonly args: string[],
-    private readonly context: number,
+    private readonly context: number | { cap: number },
     private readonly platform: NodeJS.Platform,
     private readonly env: NodeJS.ProcessEnv,
     private readonly ordinal?: number,
@@ -118,8 +124,17 @@ export class AtomicProcess {
             (this.info.get('vision') !== 'ds4' || this.info.get('image_token') !== '129264')))
       )
         throw new Error('Maya did not activate all requested features.')
-      if (!/^\d+$/.test(arg ?? '') || Number(arg) < this.context)
-        throw new Error('Atomic Engine reported a smaller context than requested.')
+      const reported = Number(arg)
+      if (!/^\d+$/.test(arg ?? '') || !Number.isSafeInteger(reported))
+        throw new Error('Invalid Atomic Engine context.')
+      if (typeof this.context === 'number') {
+        if (reported < this.context)
+          throw new Error('Atomic Engine reported a smaller context than requested.')
+      } else {
+        if (reported < 2 || reported > this.context.cap)
+          throw new Error('Nano context is outside the manifest limits.')
+        this.negotiatedContext = reported
+      }
       this.state = 'ready'
     } else if (frame === 'ERR') {
       if (this.state === 'starting') {

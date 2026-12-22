@@ -3,7 +3,7 @@ const fs = require('node:fs')
 const lines = require('node:readline').createInterface({ input: process.stdin })
 const args = process.argv.slice(2)
 if (!args.includes('--serve')) process.exit(2)
-const context = args[args.indexOf('--max-context') + 1]
+const context = args.includes('--context-cap') ? process.env.FIXTURE_NANO_CONTEXT : args[args.indexOf('--max-context') + 1]
 if (!process.env.FIXTURE_WAIT) console.log('READY '+context+' stop')
 let pending
 lines.on('line', line => {

@@ -33,7 +33,8 @@ export interface AtomicCompanion extends AtomicFilePin {
   name: string
 }
 export interface AtomicQuant {
-  runtime?: 'maya-ds4'
+  runtime?: 'maya-ds4' | 'nemochonk'
+  dflash2?: AtomicFilePin
   dspark?: AtomicCompanion[]
   projectors?: AtomicCompanion[]
   engram?: AtomicCompanion[]
@@ -103,7 +104,7 @@ function companions(value: unknown, limit: number) {
       value.every((p) => archive(p) && p.name.toLowerCase().endsWith('.gguf')))
   )
 }
-function validQuant(q: unknown, maya: boolean) {
+function validQuant(q: unknown, maya: boolean, nano = false) {
   return (
     record(q) &&
     typeof q.model_id === 'string' &&
@@ -112,13 +113,23 @@ function validQuant(q: unknown, maya: boolean) {
     modelId.test(q.model_repo) &&
     !('structured_output' in q) &&
     !('alternativeWeights' in q) &&
-    (q.runtime === 'maya-ds4'
-      ? maya &&
+    (!('dflash2' in q) || (q.runtime === 'nemochonk' && pin(q.dflash2))) &&
+    (q.runtime === 'nemochonk'
+      ? nano &&
         q.mtp === false &&
-        companions(q.dspark, 1) &&
-        companions(q.projectors, 1) &&
-        companions(q.engram, 32)
-      : !['runtime', 'dspark', 'projectors', 'engram'].some((k) => k in q)) &&
+        q.tools === false &&
+        q.reasoning === true &&
+        Number(q.context_length) >= 2 &&
+        // Match NemoChonk::max_context. Padded batches use signed 32-bit positions.
+        Number(q.context_length) <= 2_147_483_647 - 2048 &&
+        !['dspark', 'projectors', 'engram'].some((k) => k in q)
+      : q.runtime === 'maya-ds4'
+        ? maya &&
+          q.mtp === false &&
+          companions(q.dspark, 1) &&
+          companions(q.projectors, 1) &&
+          companions(q.engram, 32)
+        : !['runtime', 'dspark', 'projectors', 'engram'].some((k) => k in q)) &&
     Array.isArray(q.weights) &&
     q.weights.length > 0 &&
     q.weights.every(pin) &&
@@ -143,15 +154,14 @@ function argv(v: unknown): v is string[] {
   )
 }
 function validVariant(v: unknown, adapter: number) {
+  if (!record(v) || typeof v.target !== 'string') return false
+  const cuda13 = v.target.endsWith('-cuda13')
   const maya =
-    record(v) &&
-    adapter === 3 &&
-    typeof v.target === 'string' &&
-    v.target.endsWith('-cuda13') &&
+    adapter >= 3 &&
+    cuda13 &&
     v.maya_executable === (v.target.startsWith('windows-') ? 'maya-ds4.exe' : 'maya-ds4')
   return (
-    record(v) &&
-    targets.includes(String(v.target)) &&
+    targets.includes(v.target) &&
     archive(v.engine) &&
     filePath(v.executable) &&
     (/\.(zip|tar\.gz)$/.test(v.engine.name) || v.engine.name === v.executable) &&
@@ -167,7 +177,7 @@ function validVariant(v: unknown, adapter: number) {
     (maya
       ? /\.(zip|tar\.gz)$/.test(v.engine.name) && v.executable !== v.maya_executable
       : !('maya_executable' in v)) &&
-    v.quants.every((q) => validQuant(q, maya)) &&
+    v.quants.every((q) => validQuant(q, maya, adapter === 4 && cuda13)) &&
     new Set(v.quants.map((q) => q.model_id)).size === v.quants.length &&
     argv(v.args) &&
     v.args.includes('{weights}') &&
@@ -207,7 +217,7 @@ export function parseAtomicManifest(raw: unknown): AtomicManifest {
     )
       throw new Error('Invalid Atomic Engine release.')
     tags.add(r.tag)
-    if (r.adapter_version !== 2 && r.adapter_version !== 3) continue
+    if (r.adapter_version !== 2 && r.adapter_version !== 3 && r.adapter_version !== 4) continue
     if (typeof r.minimum_core_version !== 'string' || !/^\d+\.\d+\.\d+$/.test(r.minimum_core_version))
       throw new Error('Invalid minimum Atomic Engine core version.')
     if (compareVersion(r.minimum_core_version, CORE_VERSION) > 0) continue
@@ -410,6 +420,19 @@ export const atomicEngineDescriptor: EngineDescriptor<AtomicManifest> = {
       })
       if (!/--serve\b/.test(help.stdout + help.stderr))
         throw new Error('Atomic Engine does not advertise --serve.')
+      if (
+        executable === v.executable &&
+        v.quants.some((q) => q.runtime === 'nemochonk') &&
+        (!/--nemochonk\b/.test(help.stdout + help.stderr) ||
+          !/--auto(?:\s|$)/.test(help.stdout + help.stderr))
+      )
+        throw new Error('Atomic Engine does not advertise Nano Auto.')
+      if (
+        executable === v.executable &&
+        v.quants.some((q) => q.runtime === 'nemochonk' && q.context_length > 32768) &&
+        !/--context-cap(?:\s|$)/.test(help.stdout + help.stderr)
+      )
+        throw new Error('Atomic Engine does not advertise Nano context negotiation.')
       if (
         executable === v.maya_executable &&
         !['--dspark', '--pack-info', '--vision'].every((flag) => (help.stdout + help.stderr).includes(flag))
