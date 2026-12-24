@@ -46,6 +46,43 @@ describe('bodyIsOurs', () => {
 })
 
 describe('probeOnce', () => {
+  it('does not send an expired request or include URL credentials in an attempt', async () => {
+    const seen: string[] = []
+    const transport: typeof fetch = async (input) => {
+      seen.push(String(input))
+      return new Response(OURS)
+    }
+    expect(await probeOnce(transport, 'https://test.invalid', 0)).toBe('unreachable')
+    expect(await probeOnce(transport, 'https://user@test.invalid', 500)).toBe('unreachable')
+    expect(seen).toEqual([])
+  })
+
+  it('only requests the public document and leaves redirects unfollowed', async () => {
+    let request: Request | undefined
+    const redirect: typeof fetch = async (input, init) => {
+      request = new Request(input, init)
+      return Response.redirect('https://elsewhere.invalid', 302)
+    }
+    expect(await probeOnce(redirect, 'https://test.invalid/?key=private', 500)).toBe('foreign')
+    expect(request?.url).toBe('https://test.invalid/openapi.json')
+    expect(request?.redirect).toBe('manual')
+    expect(request?.credentials).toBe('omit')
+    expect(request?.headers.has('authorization')).toBe(false)
+    expect(request?.headers.get('user-agent')).toBe('atomic-chat-remote-access-probe')
+    expect(request?.headers.get('accept')).toBe('application/json')
+  })
+
+  it('cancels a stalled response stream when the attempt expires', async () => {
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      cancel: () => {
+        cancelled = true
+      },
+    })
+    expect(await probeOnce(async () => new Response(stream), 'https://test.invalid', 20)).toBe('unreachable')
+    expect(cancelled).toBe(true)
+  })
+
   it('recognises this server, with or without a trailing slash on the base URL', async () => {
     const base = await stub(200, OURS)
     expect(await probeOnce(fetch, base, 2000)).toBe('ours')
@@ -107,6 +144,15 @@ describe('probeOnce', () => {
 })
 
 describe('resolveEdgeAddresses', () => {
+  it('resolves the stable zone instead of a fresh tunnel hostname', async () => {
+    let queried: string | undefined
+    await resolveEdgeAddresses(async (name) => {
+      queried = name
+      return []
+    })
+    expect(queried).toBe('trycloudflare.com')
+  })
+
   it('keeps at most two distinct addresses, IPv4 first', async () => {
     const resolved = await resolveEdgeAddresses(async () => [
       { address: '2606:4700::1', family: 6 },
@@ -138,6 +184,50 @@ describe('resolveEdgeAddresses', () => {
 describe('PublicProber', () => {
   const TUNNEL = 'https://calm-river-demo.trycloudflare.com'
   const fast = { edgeWaitMaxMs: 400, edgeRetryDelayMs: 10, hostnameRetryDelayMs: 10, attemptTimeoutMs: 300 }
+
+  it('reserves a hostname attempt even if DNS never returns', async () => {
+    const attempts: string[] = []
+    const prober = new PublicProber({
+      edgeAddresses: () => new Promise(() => {}),
+      fetchFor:
+        ({ connectTo }) =>
+        async () => {
+          attempts.push(connectTo?.host ?? 'hostname')
+          return new Response(OURS)
+        },
+    })
+    expect(await prober.verify(TUNNEL, 300)).toBe(true)
+    expect(attempts).toEqual(['hostname'])
+  })
+
+  it('stops during edge DNS and never contacts the tunnel', async () => {
+    const stop = new AbortController()
+    let requests = 0
+    const prober = new PublicProber({
+      edgeAddresses: () => new Promise(() => {}),
+      fetchFor: () => async () => {
+        requests++
+        return new Response(OURS)
+      },
+    })
+    const checking = prober.verify(TUNNEL, 30_000, stop.signal)
+    stop.abort()
+    expect(await checking).toBe(false)
+    expect(requests).toBe(0)
+  })
+
+  it('rejects insecure and credentialed tunnel URLs before resolution', async () => {
+    let lookups = 0
+    const prober = new PublicProber({
+      edgeAddresses: async () => {
+        lookups++
+        return []
+      },
+    })
+    expect(await prober.verify('http://test.invalid', 100)).toBe(false)
+    expect(await prober.verify('https://user@test.invalid', 100)).toBe(false)
+    expect(lookups).toBe(0)
+  })
 
   /** A TLS server with the tunnel-name certificate, standing in for Cloudflare's edge. */
   async function startEdge(answer: () => { status: number; body: string }) {

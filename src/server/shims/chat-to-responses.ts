@@ -72,26 +72,18 @@ function newCallId(): string {
   return `call_${uuidSimple()}`
 }
 
-/**
- * A call id the Responses API will accept, preserving the original when it already fits. An
- * over-long id is truncated with a digest tail so two different ids can never collapse onto one:
- * the first 31 bytes, `_`, then the first 16 bytes of SHA-256 over the whole id as hex (64 total).
- *
- * Lengths are UTF-8 bytes, as Rust's `str::len`. Rust slices `&value[..31]`, which panics when byte
- * 31 falls inside a multi-byte character; this throws in the same situation rather than inventing
- * a different id the Rust side would never have produced.
- */
+/** Keep the same wire identifier for a tool invocation and its result, including across retries. */
 export function responsesCallId(value: string): string {
-  const bytes = new TextEncoder().encode(value)
-  if (bytes.length <= MAX_CALL_ID_LEN) return value
-  // Deliberate divergence from Rust: `&value[..31]` panics when byte 31 falls inside a multi-byte
-  // character, failing the whole request for any non-ASCII tool-call id over 64 bytes. The cut
-  // backs off to the previous character boundary instead. No id Rust ever produced can differ —
-  // Rust produced none for these inputs — and the result still fits: ≤31 bytes + `_` + 32 hex.
-  let cut = 31
-  while (cut > 0 && ((bytes[cut] ?? 0) & 0xc0) === 0x80) cut--
-  const hex = createHash('sha256').update(bytes).digest('hex').slice(0, 32)
-  return `${new TextDecoder().decode(bytes.subarray(0, cut))}_${hex}`
+  if (Buffer.byteLength(value) <= MAX_CALL_ID_LEN) return value
+  const suffix = '_' + createHash('sha256').update(value).digest('hex').slice(0, 32)
+  let available = MAX_CALL_ID_LEN - suffix.length
+  let prefix = ''
+  for (const char of value) {
+    available -= Buffer.byteLength(char)
+    if (available < 0) break
+    prefix += char
+  }
+  return prefix + suffix
 }
 
 // ── request ──────────────────────────────────────────────────────────────────
@@ -275,8 +267,9 @@ export function chatToolToResponses(tool: JsonValue): JsonObject | undefined {
   return out
 }
 
-/** Copy schema nodes on demand. Leave opaque values (examples, defaults, extensions) alone. */
 export function normalizeFunctionSchema(schema: JsonValue | undefined): JsonObject {
+  // Copy each schema when enqueuing it. Literal keywords can share their input
+  // values because only schema containers are ever rewritten.
   const pending: JsonObject[] = []
   function enqueue(value: JsonValue | undefined): JsonObject {
     if (!isJsonObject(value)) return { type: 'object', properties: {} }
@@ -286,34 +279,27 @@ export function normalizeFunctionSchema(schema: JsonValue | undefined): JsonObje
   }
 
   const root = enqueue(schema)
-  for (let node = pending.pop(); node; node = pending.pop()) {
-    const kind = node['type']
-    const acceptsObject = Array.isArray(kind) ? kind.includes('object') : kind === 'object'
-    if (acceptsObject && !isJsonObject(node['properties'])) node['properties'] = {}
-
-    for (const [key, value] of Object.entries(node)) {
-      switch (key) {
-        case 'definitions':
-        case '$defs':
-        case 'properties':
-          if (isJsonObject(value)) {
-            node[key] = Object.fromEntries(
-              Object.entries(value).map(([name, child]) => [name, enqueue(child)])
-            )
-          }
-          break
-        case 'prefixItems':
-        case 'allOf':
-        case 'anyOf':
-        case 'oneOf':
-          if (Array.isArray(value)) node[key] = value.map(enqueue)
-          break
-        case 'additionalProperties':
-        case 'not':
-        case 'items':
-          if (isJsonObject(value)) node[key] = enqueue(value)
-          break
+  for (const node of pending) {
+    const type = node.type
+    if (
+      (type === 'object' || (Array.isArray(type) && type.includes('object'))) &&
+      !isJsonObject(node.properties)
+    ) {
+      node.properties = {}
+    }
+    for (const key of ['properties', 'definitions', '$defs']) {
+      const map = node[key]
+      if (isJsonObject(map)) {
+        node[key] = Object.fromEntries(Object.entries(map).map(([name, child]) => [name, enqueue(child)]))
       }
+    }
+    for (const key of ['prefixItems', 'allOf', 'anyOf', 'oneOf']) {
+      const list = node[key]
+      if (Array.isArray(list)) node[key] = list.map(enqueue)
+    }
+    for (const key of ['not', 'additionalProperties', 'items']) {
+      const child = node[key]
+      if (isJsonObject(child)) node[key] = enqueue(child)
     }
   }
   return root

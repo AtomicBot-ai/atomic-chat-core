@@ -45,6 +45,17 @@ describe('stripAnsi', () => {
 })
 
 describe('OutputRecords', () => {
+  it('handles every byte boundary in a colored redraw and an unterminated UTF-8 tail', () => {
+    const bytes = Buffer.concat([
+      Buffer.from('ready\r\n\x1b[34m渲染 1/2\x1b[0m\x1b[K\rnext '),
+      Buffer.from([0xe2, 0x82]),
+    ])
+    const out = new OutputRecords()
+    const records = Array.from(bytes).flatMap((byte) => out.push(Buffer.from([byte])))
+    expect(records).toEqual(['ready', '渲染 1/2'])
+    expect(out.finish()).toEqual(['next \ufffd'])
+  })
+
   it('holds a multibyte character back until its continuation arrives', () => {
     const bytes = Buffer.from('прогресс 1/4\n', 'utf8')
     const out = new OutputRecords()
@@ -98,6 +109,13 @@ describe('parseStepLine', () => {
 })
 
 describe('progress redraws and tile passes', () => {
+  it('recognizes signed tile counts and rates with trailing status text', () => {
+    expect(parseTileAnnouncement('processing +9 tiles on device 0')).toBe(9)
+    expect(parseTileAnnouncement('processing 4294967296 tiles')).toBeUndefined()
+    expect(isProgressRedraw('|==>   | 1/9 - 1.41it/s [encoding]')).toBe(true)
+    expect(isProgressRedraw('loading 121MB/s (cache)')).toBe(true)
+  })
+
   it('knows a redraw by its rate', () => {
     expect(isProgressRedraw('|==>   | 1/8 - 12.0s/it')).toBe(true)
     expect(isProgressRedraw('|==>   | 1/9 - 1.41it/s')).toBe(true)
@@ -117,6 +135,43 @@ describe('progress redraws and tile passes', () => {
 })
 
 describe('diagnosticTail', () => {
+  it('omits empty records and never leaves half of a Unicode character at the budget boundary', () => {
+    expect(diagnosticTail(['useful', ''])).toBe('useful')
+    expect(diagnosticTail(['🚀'], 1, 1)).toBe('')
+    expect(diagnosticTail(['🚀a'], 1, 2)).toBe('🚀')
+  })
+
+  it('keeps the CPU retry signature ahead of stack symbols that contain error words', () => {
+    const stack = Array.from({ length: 60 }, (_, i) => 'frame #' + i + ' ggml_error_handler')
+    const reasons = ['unsupported  ops', 'GGML_ABORT']
+    const tail = diagnosticTail([...reasons, ...stack], 2, 100)
+    expect(tail.split('\n').slice(0, 2)).toEqual(reasons)
+    expect(tail).toContain('frame #59')
+    expect(tail.length).toBeLessThanOrEqual(100)
+  })
+
+  it('retains the recovery reason and runtime failures ahead of a repeated backtrace', () => {
+    const failures = [
+      'execution engine cannot make enough memory available',
+      'not implemented for this device',
+      'unsupported kernel',
+      'CUDA runtime: device lost',
+      'GGML_ASSERT(false)',
+      'fatal signal 11',
+      'uncaught exception',
+    ]
+    const lines = [...failures, ...Array<string>(30).fill('stack frame')]
+    const tail = diagnosticTail(lines)
+    expect(tail.split('\n')).toEqual([...failures, 'stack frame'])
+    expect(classifyExit(tail, undefined)).toBe('OUT_OF_MEMORY')
+  })
+
+  it('reserves space for the newest diagnostics and cuts only between whole characters', () => {
+    expect(diagnosticTail(['error ' + 'x'.repeat(100), 'fatal', 'info'], 2, 12)).toBe('error \nfatal')
+    expect(diagnosticTail(['a😀b'], 2, 2)).toBe('a')
+    expect(diagnosticTail(['error'], 1, 0)).toBe('')
+  })
+
   it('puts marked lines first', () => {
     const lines = ["ggml_metal: error: unsupported op 'RMS_NORM'", 'GGML_ABORT']
     for (let i = 0; i < 30; i++) lines.push(`frame #${i} 0x${i.toString(16).padStart(8, '0')}`)
@@ -175,6 +230,14 @@ describe('classifyExit', () => {
 })
 
 describe('GpuFaultWatch', () => {
+  it('remembers a pagefault reported before the command buffer failure', () => {
+    const watch = new GpuFaultWatch()
+    watch.onLine('PAGEFAULT')
+    watch.onLine('command buffer 4 stopped')
+    watch.onLine('cleanup complete')
+    expect(watch.tripped).toBe(true)
+  })
+
   // The markers of `fatal_gpu_error_since` (`jobs.rs`, app commit ec1fd3ea7).
   it('trips on an address fault or an error-state backend, in any case', () => {
     for (const line of ['error: GPU Address Fault', 'ggml_metal: BACKEND IS IN ERROR STATE']) {

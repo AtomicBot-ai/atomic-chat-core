@@ -175,9 +175,7 @@ describe('responsesCallId', () => {
   })
 
   it('counts UTF-8 bytes and never cuts through a character', () => {
-    // 33 two-byte characters are 66 bytes and byte 31 is the middle of one. Rust panics here and the
-    // request fails; the port backs the cut off to the character before, so the id stays valid
-    // UTF-8, stays under the cap and stays distinct through its digest.
+    expect(responsesCallId('🚀'.repeat(17))).toBe('🚀'.repeat(7) + '_d6da251a2569b01eebbb67b52a1c10e6')
     const id = responsesCallId('é'.repeat(33))
     expect(new TextEncoder().encode(id).length).toBeLessThanOrEqual(64)
     expect(id.startsWith(`${'é'.repeat(15)}_`)).toBe(true)

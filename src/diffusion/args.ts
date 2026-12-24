@@ -1,5 +1,4 @@
-/** Translate Atomic Chat load specs and generation jobs into the sd-server CLI and JSON dialect. */
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import type {
   DiffusionBackend,
   DiffusionFamilyDefaults,
@@ -20,45 +19,44 @@ export interface ArgsHost {
 export const METAL_TE_GPU_ENV = 'ATOMIC_DIFFUSION_METAL_TE_GPU'
 export const DIFFUSION_BACKEND_ENV = 'ATOMIC_DIFFUSION_BACKEND'
 export const MODULE_ASSIGNMENT_FLAGS_BUILD = 982
-
 export type CpuModule = 'te' | 'vae'
 
-// Keep weight placement, compute placement and VAE memory policy together for each UI choice.
-const placement: Record<DiffusionOffloadPolicy, { flags: string[]; cpu: CpuModule[] }> = {
-  none: { flags: [], cpu: [] },
-  group: { flags: ['--offload-to-cpu'], cpu: [] },
-  model: { flags: ['--offload-to-cpu', '--vae-tiling'], cpu: ['te', 'vae'] },
-}
-
 export function offloadFlags(policy: DiffusionOffloadPolicy): string[] {
-  return placement[policy].flags.slice()
+  switch (policy) {
+    case 'none':
+      return []
+    case 'group':
+      return ['--offload-to-cpu']
+    case 'model':
+      return ['--offload-to-cpu', '--vae-tiling']
+  }
 }
 
 export function offloadCpuModules(policy: DiffusionOffloadPolicy): CpuModule[] {
-  return placement[policy].cpu.slice()
+  return policy === 'model' ? ['te', 'vae'] : []
 }
 
 export function cpuBackendFlags(modules: readonly CpuModule[]): string[] {
-  if (!modules.length) return []
-  const assignments = []
-  if (modules.includes('te')) assignments.push('te=cpu')
-  if (modules.includes('vae')) assignments.push('vae=cpu')
-  return ['--backend', assignments.join(',')]
+  const order: CpuModule[] = ['te', 'vae']
+  const assignments = order.filter((name) => modules.includes(name)).map((name) => name + '=cpu')
+  return assignments.length ? ['--backend', assignments.join(',')] : []
 }
 
 export function speedFlags(build: number | undefined): string[] {
-  if ((build ?? 0) < MODULE_ASSIGNMENT_FLAGS_BUILD) return ['--diffusion-fa', '--diffusion-conv-direct']
+  // Unknown builds need the backward-compatible aliases.
+  if (build === undefined || build < MODULE_ASSIGNMENT_FLAGS_BUILD) {
+    return ['--diffusion-fa', '--diffusion-conv-direct']
+  }
   return ['--flash-attn', 'off,diffusion=on', '--conv-direct', 'auto,diffusion=on,controlnet=on']
 }
 
-// Some Metal kernels cannot process the text encoder's tensor layout.
 export function metalTextEncoderCpuModules(isMacos: boolean, envOverride: string | undefined): CpuModule[] {
-  const allowGpu = /^(1|true|yes|on)$/i.test(envOverride?.trim() ?? '')
-  return isMacos && !allowGpu ? ['te'] : []
+  const gpu = /^(1|true|yes|on)$/i.test(envOverride?.trim() ?? '')
+  return isMacos && !gpu ? ['te'] : []
 }
 
 export function isM5Brand(brand: string): boolean {
-  return /(?:^|\s)M5/.test(brand)
+  return /^(?:Apple\s+)?M5\b/i.test(brand.trim())
 }
 
 export function hostEnv(
@@ -66,34 +64,34 @@ export function hostEnv(
   backend: DiffusionBackend,
   cpuBrand: string | undefined
 ): Record<string, string> {
-  const disableTensor = backend === 'metal' && platform === 'darwin' && isM5Brand(cpuBrand ?? '')
-  return disableTensor ? { GGML_METAL_TENSOR_DISABLE: '1' } : {}
+  if (platform === 'darwin' && backend === 'metal' && isM5Brand(cpuBrand ?? '')) {
+    return { GGML_METAL_TENSOR_DISABLE: '1' }
+  }
+  return {}
 }
 
-// A missing operand must not consume the next switch. Negative seeds are valid operands.
-function isOperand(token: string): boolean {
-  return !token.startsWith('-') || /^-\d/.test(token)
+function looksLikeOption(token: string): boolean {
+  return /^-(?!\d)/.test(token)
 }
 
 export function withoutDeviceBackendFlags(flags: readonly string[]): string[] {
   return flags.filter((token, index) => {
     if (token === '--backend' || token.startsWith('--backend=')) return false
-    return flags[index - 1] !== '--backend' || !isOperand(token)
+    return looksLikeOption(token) || flags[index - 1] !== '--backend'
   })
 }
 
 export function cpuBackendExtraArgs(extraArgs: readonly string[]): string[] {
-  // A named module wins over the default, so clear all previous assignments first.
-  return withoutDeviceBackendFlags(extraArgs).concat('--backend', 'cpu')
+  // sd-server accumulates backend assignments, so adding a final default alone can leave a GPU active.
+  return [...withoutDeviceBackendFlags(extraArgs), '--backend', 'cpu']
 }
 
 export function loadExtraArgs(envValue: string | undefined): string[] {
-  return /^cpu$/i.test(envValue?.trim() ?? '') ? cpuBackendExtraArgs([]) : []
+  return envValue?.trim().toLowerCase() === 'cpu' ? cpuBackendExtraArgs([]) : []
 }
 
-/** The exception and operation diagnostic can arrive on separate streams in either order. */
 export function isGgmlUnsupportedOpAbort(text: string): boolean {
-  return /\bggml_abort\b/i.test(text) && /\bunsupported[ \t]+op(?:eration)?s?\b/i.test(text)
+  return /\bggml_abort\b/i.test(text) && /\bunsupported\s+op(?:eration)?s?\b/i.test(text)
 }
 
 export function buildServerArgs(
@@ -102,31 +100,37 @@ export function buildServerArgs(
   scratchDir: string,
   host: ArgsHost
 ): string[] {
-  const { files, offload } = spec
-  const options = {
+  const { files, offload, threads } = spec
+  const filesByFlag = {
     '--diffusion-model': files.diffusionModel,
     '--vae': files.vae,
     '--audio-vae': files.audioVae,
     '--embeddings-connectors': files.embeddingsConnectors,
     '--clip_l': files.clipL,
     '--t5xxl': files.t5xxl,
+    // Both names map to the same slot. Older catalogs supplied qwen2vl last.
     '--llm': files.qwen2vl || files.llm,
     '--llm_vision': files.llmVision,
     '--vae-format': files.vaeFormat,
-    '--listen-ip': '127.0.0.1',
-    '--listen-port': port,
-    '--lora-model-dir': join(scratchDir, '..', 'loras'),
-    '--hires-upscalers-dir': scratchDir,
-    '--embd-dir': scratchDir,
-    '--threads': spec.threads,
   }
-  const modules = offloadCpuModules(offload).concat(
-    metalTextEncoderCpuModules(host.platform === 'darwin', host.env[METAL_TE_GPU_ENV])
-  )
+  const modules = [
+    ...offloadCpuModules(offload),
+    ...metalTextEncoderCpuModules(host.platform === 'darwin', host.env[METAL_TE_GPU_ENV]),
+  ]
+
   return [
-    ...Object.entries(options).flatMap(([flag, value]) =>
-      value === undefined || value === '' ? [] : [flag, String(value)]
-    ),
+    ...Object.entries(filesByFlag).flatMap(([flag, file]) => (file ? [flag, file] : [])),
+    '--listen-ip',
+    '127.0.0.1',
+    '--listen-port',
+    String(port),
+    '--lora-model-dir',
+    join(scratchDir, '..', 'loras'),
+    '--hires-upscalers-dir',
+    scratchDir,
+    '--embd-dir',
+    scratchDir,
+    ...(threads === undefined ? [] : ['--threads', String(threads)]),
     ...offloadFlags(offload),
     ...cpuBackendFlags(modules),
     ...speedFlags(sdcppBuildOf(spec.tag)),
@@ -135,54 +139,42 @@ export function buildServerArgs(
   ]
 }
 
-// Pixel budgets for a single decode. Vulkan needs room for intermediate buffers below 4 GiB.
 export const VAE_TILING_AREA = 1024 ** 2
 export const VULKAN_VAE_TILING_AREA = 768 ** 2
-export const VIDEO_VAE_TILING_PIXEL_FRAMES = 8 * VAE_TILING_AREA
+export const VIDEO_VAE_TILING_PIXEL_FRAMES = 8 * 1024 ** 2
 
-export function imageVaeTilingArea({
-  backend,
-  cpuFallback,
-}: Pick<ServerSpec, 'backend' | 'cpuFallback'>): number {
-  return !cpuFallback && backend === 'vulkan' ? VULKAN_VAE_TILING_AREA : VAE_TILING_AREA
+export function imageVaeTilingArea(spec: Pick<ServerSpec, 'backend' | 'cpuFallback'>): number {
+  return spec.backend === 'vulkan' && !spec.cpuFallback ? VULKAN_VAE_TILING_AREA : VAE_TILING_AREA
 }
 
-type Generation = ImageGenerateRequest | VideoGenerateRequest
+/** Both endpoints use the same sampler and accept only resolved request parameters. */
+function generationFields(
+  request: ImageGenerateRequest | VideoGenerateRequest,
+  defaults: DiffusionFamilyDefaults,
+  seed: number
+) {
+  const method = request.samplingMethod ?? defaults.samplingMethod
+  const shift = request.flowShift ?? defaults.flowShift
+  const distilled = request.guidance ?? defaults.guidance
+  const { sigmas } = defaults
 
-/** Both endpoints use the same sampler. Select only engine fields from the caller and catalog. */
-function generationFields(job: Generation, family: DiffusionFamilyDefaults, seed: number) {
-  const { prompt, width, height, cfgScale, steps } = job
-  const method = job.samplingMethod ?? family.samplingMethod
-  const shift = job.flowShift ?? family.flowShift
-  const distilled = job.guidance ?? family.guidance
-  const schedule = family.sigmas
   return {
-    width,
-    height,
-    prompt,
+    prompt: request.prompt,
+    negative_prompt: request.negativePrompt ?? '',
+    width: request.width,
+    height: request.height,
     seed,
-    negative_prompt: job.negativePrompt ?? '',
     sample_params: {
-      guidance: {
-        txt_cfg: cfgScale,
-        ...(distilled !== undefined && { distilled_guidance: distilled }),
-      },
-      sample_steps: steps,
+      sample_steps: request.steps,
       ...(method && { sample_method: method }),
       ...(shift !== undefined && { flow_shift: shift }),
-      // The final integration interval ends at zero. Catalog entries contain only the starts.
-      ...(schedule?.length === steps && { custom_sigmas: schedule.concat(0) }),
+      // Each step needs two adjacent sigmas. The catalog leaves the final zero implicit.
+      ...(sigmas?.length === request.steps && { custom_sigmas: [...sigmas, 0] }),
+      guidance: {
+        txt_cfg: request.cfgScale,
+        ...(distilled !== undefined && { distilled_guidance: distilled }),
+      },
     },
-  }
-}
-
-function imageConditioning(job: ImageGenerateRequest, { init, mask, refs }: ResolvedInputs) {
-  const mode = workflowOf(job)
-  if (usesReferences(mode)) return refs.length ? { ref_images: refs.slice() } : {}
-  if (!usesInitImage(mode)) return {}
-  return {
-    ...(init !== undefined && { init_image: init, strength: job.strength ?? defaultStrength(mode) }),
-    ...(usesMask(mode) && mask !== undefined && { mask_image: mask }),
   }
 }
 
@@ -193,13 +185,20 @@ export function buildImgGenRequest(
   inputs: ResolvedInputs,
   tilingArea = VAE_TILING_AREA
 ): Record<string, unknown> {
-  return {
+  const workflow = workflowOf(request)
+  const body: Record<string, unknown> = {
     ...generationFields(request, defaults, seed),
-    ...imageConditioning(request, inputs),
-    output_format: 'png',
     batch_count: Math.max(1, request.batchSize),
-    ...(request.width * request.height > tilingArea && { vae_tiling_params: { enabled: true } }),
+    output_format: 'png',
   }
+  if (request.width * request.height > tilingArea) body['vae_tiling_params'] = { enabled: true }
+  if (usesInitImage(workflow) && inputs.init) {
+    body['init_image'] = inputs.init
+    body['strength'] = request.strength ?? defaultStrength(workflow)
+  }
+  if (usesMask(workflow) && inputs.mask) body['mask_image'] = inputs.mask
+  if (usesReferences(workflow) && inputs.refs.length) body['ref_images'] = [...inputs.refs]
+  return body
 }
 
 export function buildVidGenRequest(
@@ -209,51 +208,60 @@ export function buildVidGenRequest(
   inputs: ResolvedInputs,
   tiling?: VideoDecodeTiling
 ): Record<string, unknown> {
-  const { frames = 1, fps = 24 } = defaults.video ?? {}
-  const count = request.frames ?? frames
-  const volume = count * request.width * request.height
-  // An explicit one-tile plan also overrides the automatic threshold.
-  const decode = tiling
-    ? decodeTilingParams(tiling)
-    : volume > VIDEO_VAE_TILING_PIXEL_FRAMES && { enabled: true }
+  const frames = request.frames ?? defaults.video?.frames ?? 1
+  const large = request.width * request.height * frames > VIDEO_VAE_TILING_PIXEL_FRAMES
+  // An explicit single-tile plan disables tiling even for large clips.
+  const decode = tiling ? decodeTilingParams(tiling) : large && { enabled: true }
   return {
     ...generationFields(request, defaults, seed),
+    video_frames: frames,
+    fps: request.fps ?? defaults.video?.fps ?? 24,
     output_format: 'webm',
-    fps: request.fps ?? fps,
-    video_frames: count,
+    ...(inputs.init && { init_image: inputs.init }),
+    ...(inputs.end && { end_image: inputs.end }),
     ...(decode && { vae_tiling_params: decode }),
-    ...(inputs.init !== undefined && { init_image: inputs.init }),
-    ...(inputs.end !== undefined && { end_image: inputs.end }),
   }
 }
 
-function compact(value: string, limit: number): string {
-  const points = Array.from(value)
-  return points.length > limit ? points.slice(0, limit - 3).join('') + '...' : value
-}
+const numericFlags = new Set(['--listen-port', '--threads', '--width', '--height', '--steps', '--seed'])
 
-/** Diagnostics allowlist. Omit directories, prompts and other arbitrary command-line values. */
+/** Read only fields safe to report. A prompt may itself look like an option. */
 export function commandSummaryForLog(args: readonly string[]): string {
-  const values = (name: string) => {
-    const flag = '--' + name
-    return args.flatMap((token, index) => {
-      if (token.startsWith(flag + '=')) return [token.slice(flag.length + 1)]
-      const next = args[index + 1]
-      return token === flag && next !== undefined && isOperand(next) ? [next] : []
-    })
+  let model = ''
+  const numbers = new Map<string, string>()
+  const devices: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!
+    if (/^(?:--(?:negative-)?prompt|-[pn])$/.test(token)) {
+      i++
+      continue
+    }
+    const eq = token.indexOf('=')
+    const flag = eq < 0 ? token : token.slice(0, eq)
+    if (!numericFlags.has(flag) && flag !== '--diffusion-model' && flag !== '--backend') continue
+    const value = eq < 0 ? args[i + 1] : token.slice(eq + 1)
+    if (!value || looksLikeOption(value)) continue
+    if (eq < 0) i++
+    if (flag === '--diffusion-model') model = win32.basename(value).replace(/\s+/g, ' ')
+    else if (flag === '--backend') {
+      if (/^[\w.,=:-]+$/.test(value)) devices.push(value)
+    } else if (/^-?\d+$/.test(value)) numbers.set(flag, value)
   }
-  const last = (name: string) => values(name).at(-1)
-  const summary: string[] = []
-  const model = last('diffusion-model')
-  if (model) summary.push('model=' + compact(model.replace(/^.*[\\/]/, ''), 48))
-  const width = last('width')
-  const height = last('height')
-  if (width && height) summary.push('size=' + compact(width, 8) + 'x' + compact(height, 8))
-  for (const key of ['steps', 'seed', 'port', 'threads']) {
-    const value = last(key === 'port' ? 'listen-port' : key)
-    if (value) summary.push(key + '=' + compact(value, 16))
+
+  const fields: string[] = []
+  const add = (name: string, value: string | undefined) => {
+    if (!value) return
+    const chars = Array.from(value)
+    fields.push(name + '=' + (chars.length > 48 ? chars.slice(0, 45).join('') + '...' : value))
   }
-  const backend = values('backend').join(',')
-  if (backend) summary.push('backend=' + compact(backend, 32))
-  return summary.join(' ')
+  add('model', model)
+  const width = numbers.get('--width')
+  const height = numbers.get('--height')
+  if (width && height) add('size', width + 'x' + height)
+  add('steps', numbers.get('--steps'))
+  add('seed', numbers.get('--seed'))
+  add('port', numbers.get('--listen-port'))
+  add('threads', numbers.get('--threads'))
+  add('backend', devices.join(','))
+  return fields.join(' ')
 }

@@ -266,6 +266,16 @@ describe('buildServerArgs', () => {
 })
 
 describe('the CPU-backend recovery', () => {
+  it('discards negative backend operands while preserving unrelated negative values', () => {
+    const flags = ['--seed', '-1', '--backend', '-2', '--backend', '-v']
+    expect(withoutDeviceBackendFlags(flags)).toEqual(['--seed', '-1', '-v'])
+  })
+
+  it.each(['unsupported\tops', 'Unsupported   operations'])('recognizes %s with an abort', (failure) => {
+    expect(isGgmlUnsupportedOpAbort(failure + '\nGGML_ABORT')).toBe(true)
+    expect(isGgmlUnsupportedOpAbort(failure)).toBe(false)
+  })
+
   it('strips every --backend pair before pinning the CPU', () => {
     const flags = ['--backend', 'diffusion=CUDA0,te=cpu', '--diffusion-fa', '--backend', 'cpu']
     expect(withoutDeviceBackendFlags(flags)).toEqual(['--diffusion-fa'])
@@ -361,6 +371,13 @@ const FLUX: DiffusionFamilyDefaults = {
 }
 
 describe('buildImgGenRequest', () => {
+  it('retains the original reference order when the caller reuses the input array', () => {
+    const refs = ['SOURCE', 'EXTRA']
+    const body = buildImgGenRequest(request({ workflow: 'edit' }), PLAIN, 1, { refs })
+    refs.reverse()
+    expect(body['ref_images']).toEqual(['SOURCE', 'EXTRA'])
+  })
+
   it('matches the sd.cpp schema', () => {
     const body = buildImgGenRequest(request(), FLUX, 42, NO_INPUTS)
     expect(body).toEqual({
@@ -577,6 +594,28 @@ describe('imageVaeTilingArea', () => {
 })
 
 describe('commandSummaryForLog', () => {
+  it('excludes option-shaped prompt values and uses a stable order across launch and sample options', () => {
+    const args = [
+      '--listen-port=5001',
+      '--threads',
+      '8',
+      '--seed',
+      '-1',
+      '--prompt',
+      '--diffusion-model=/private/hidden.gguf',
+      '--negative-prompt',
+      '--backend=private',
+      '-p',
+      '--seed=2',
+      '-n',
+      '--threads=7',
+      '--width=512',
+      '--height=768',
+      '--steps=8',
+    ]
+    expect(commandSummaryForLog(args)).toBe('size=512x768 steps=8 seed=-1 port=5001 threads=8')
+  })
+
   it('has the basename and the numbers, and no path or prompt', () => {
     const args = buildServerArgs(
       { ...spec(zImageFiles(), 'group'), threads: 4 },
@@ -628,6 +667,12 @@ describe('commandSummaryForLog', () => {
 })
 
 describe('the host switches', () => {
+  it('accepts a bare M5 product name and rejects partial names', () => {
+    expect(isM5Brand('M5 Pro')).toBe(true)
+    expect(isM5Brand('Apple M50')).toBe(false)
+    expect(isM5Brand('AM5')).toBe(false)
+  })
+
   // `recognizes_only_apple_m5_cpu_brands` (`process.rs`, app commit ec1fd3ea7).
   it('recognizes only Apple M5 CPU brands', () => {
     expect(isM5Brand('Apple M5')).toBe(true)

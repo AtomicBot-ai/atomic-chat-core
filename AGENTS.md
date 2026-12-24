@@ -147,6 +147,14 @@ Bun is the packager and the e2e runtime. Node 22 is the development runtime. Cod
 
 ---
 
+### Source provenance
+
+Implement features from documented behavior, public interfaces and tests.
+Do not copy, translate or adapt third-party code without reviewing its license
+for the intended distribution. Preserve required notices. For independent
+replacements, keep the implementation work separate from source comparisons.
+Record provenance in the review and investigate candidate findings before merging.
+
 ## 6. Keeping this file small
 
 Target ≤ 200 lines, never > 300. No decision log here — one ADR per file under `docs/decisions/`.

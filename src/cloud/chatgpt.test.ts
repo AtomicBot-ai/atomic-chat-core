@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AtomicCoreError } from '../contracts/index.js'
-import { listSubscriptionModels, serveSubscriptionChat } from './chatgpt.js'
+import { listSubscriptionModels, normalizeModel, serveSubscriptionChat } from './chatgpt.js'
 import type { ChatGptBackend, ChatGptReply } from './chatgpt.js'
 import { json, responsesStream, startStub } from '../../test/helpers/chatgpt-stub.js'
 import type { Stub } from '../../test/helpers/chatgpt-stub.js'
@@ -43,6 +43,29 @@ function recorder() {
 }
 
 const chat = { model: 'gpt-5', messages: [{ role: 'user', content: 'hi' }] }
+
+describe('normalizeModel', () => {
+  it('uses the byte budget for model ids and ignores malformed optional capabilities', () => {
+    const slug = '🎯'.repeat(32)
+    expect(normalizeModel({ slug: slug + 'x' })).toBeNull()
+    expect(
+      normalizeModel({
+        slug,
+        input_modalities: 'image',
+        display_name: false,
+        context_window: 2.5,
+        supported_reasoning_levels: [null, 1, { effort: 'low' }, { effort: true }],
+      })
+    ).toEqual({
+      id: slug,
+      display_name: slug,
+      context_length: null,
+      vision: false,
+      reasoning_efforts: ['low'],
+      listed: false,
+    })
+  })
+})
 
 describe('serveSubscriptionChat', () => {
   it('aggregates the stream for a client that did not ask to stream', async () => {

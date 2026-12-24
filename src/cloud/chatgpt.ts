@@ -46,26 +46,31 @@ export interface ChatGptBackend {
   fetch?: typeof fetch
 }
 
-function asU64(value: JsonValue | undefined): number | null {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null
-}
-
 export function normalizeModel(item: JsonValue): SubscriptionModel | null {
   if (!isJsonObject(item)) return null
-  const slug = item['slug']
-  if (typeof slug !== 'string' || slug === '' || Buffer.byteLength(slug) > 128) return null
-  const display = item['display_name']
-  const modalities = item['input_modalities']
-  const levels = item['supported_reasoning_levels']
+  const { slug, display_name, context_window, input_modalities, supported_reasoning_levels } = item
+  if (typeof slug !== 'string' || !slug || Buffer.byteLength(slug) > 128) return null
+
+  const reasoning_efforts: string[] = []
+  if (Array.isArray(supported_reasoning_levels)) {
+    for (const level of supported_reasoning_levels) {
+      if (isJsonObject(level) && typeof level.effort === 'string') reasoning_efforts.push(level.effort)
+    }
+  }
+
   return {
     id: slug,
-    display_name: typeof display === 'string' && display !== '' ? display : slug,
-    context_length: asU64(item['context_window']),
-    vision: Array.isArray(modalities) && modalities.some((m) => m === 'image'),
-    reasoning_efforts: Array.isArray(levels)
-      ? levels.flatMap((l) => (isJsonObject(l) && typeof l['effort'] === 'string' ? [l['effort']] : []))
-      : [],
-    listed: item['visibility'] === 'list',
+    display_name: typeof display_name === 'string' && display_name ? display_name : slug,
+    context_length:
+      typeof context_window === 'number' &&
+      Number.isInteger(context_window) &&
+      context_window >= 0 &&
+      context_window < 2 ** 64
+        ? context_window
+        : null,
+    vision: Array.isArray(input_modalities) && input_modalities.includes('image'),
+    reasoning_efforts,
+    listed: item.visibility === 'list',
   }
 }
 
