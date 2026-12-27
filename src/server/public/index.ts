@@ -23,6 +23,7 @@ import { captureReport, internalErrorReport } from '../../telemetry/index.js'
 import { serveAudioSpeech } from './audio-speech.js'
 import { DECISION_ROUTES, serveDecision } from './decision.js'
 import { serveEmbeddingIfOwned } from './embedding.js'
+import { serveAgUi } from './agui.js'
 import { answer, newExchange } from './exchange.js'
 import { serveForward } from './forward.js'
 import { serveImagesEdits, serveImagesGenerations } from './images.js'
@@ -65,6 +66,7 @@ export {
 } from './run-registry.js'
 export type { RunLimits } from './run-registry.js'
 export { withRunRoutes } from './runs-openapi.js'
+export { withAgUiRoute } from './agui.js'
 export { SessionWindows, sessionWindow } from './context-window.js'
 export { isLlamaCppServer } from './thinking.js'
 export {
@@ -121,6 +123,7 @@ const ALLOWED_METHODS: Record<string, string> = {
   '/audio/speech': 'POST',
   '/systemone': 'POST',
   '/router/score': 'POST',
+  '/agui': 'POST',
 }
 
 const FORWARDED = new Set([
@@ -209,6 +212,7 @@ export async function handlePublicRequest(
   if (run) return serveRun(ex, run)
   if (ex.method === 'POST') {
     if (path === '/responses') return serveResponses(ex)
+    if (path === '/agui') return serveAgUi(ex)
     // A model served by the ChatGPT subscription speaks another protocol and takes other headers,
     // so it is answered in full here and never reaches the generic forwarder.
     if (path === '/chat/completions' && deps.chatgpt && (await serveSubscriptionIfOwned(ex, deps.chatgpt)))

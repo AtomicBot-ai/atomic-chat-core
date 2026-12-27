@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import { loadFixtureSet } from './fixtures.js'
-import { PublicServer, withRunRoutes } from '../../src/server/public/index.js'
+import { PublicServer, withAgUiRoute, withRunRoutes } from '../../src/server/public/index.js'
 import type { CtxIncreaseOutcome, LocalTarget, PublicServerDeps } from '../../src/server/public/index.js'
 import { modelIdsMatch } from '../../src/router/index.js'
 import type { RemoteProvider } from '../../src/router/index.js'
@@ -107,7 +107,8 @@ const REMOTE_BEARER = 'Bearer sk-remote'
  * Also later: the served `/openapi.json` describes the core's own resumable-run routes and the
  * `X-Atomic-Resumable` header on `/chat/completions`, added to the app's document as it is served
  * (`runs-openapi.ts`, ADR 2026-11-23-resumable-chat-completion-runs); the title and everything the
- * app's document describes stay as recorded.
+ * app's document describes stay as recorded. `/agui` is added the same way (ADR
+ * 2026-12-27-serve-an-ag-ui-endpoint-on-the-public-listener).
  */
 const UNKNOWN_MODEL_TEXT = /^No running session found for model '(.*)'$/
 const SESSION_BEARER = 'Bearer session-key'
@@ -153,8 +154,10 @@ function applyKnownDivergence(expected: Expected, input: Input): void {
   }
   const { response } = expected
   const document = isJsonObject(response.body) ? response.body['json'] : undefined
-  if (input.request.path.split('?')[0]?.endsWith('/openapi.json') && document !== undefined)
+  if (input.request.path.split('?')[0]?.endsWith('/openapi.json') && document !== undefined) {
     withRunRoutes(document)
+    withAgUiRoute(document)
+  }
   const text = isJsonObject(response.body) ? response.body['text'] : undefined
   const unknown = response.status === 404 && typeof text === 'string' ? UNKNOWN_MODEL_TEXT.exec(text) : null
   if (unknown) {
