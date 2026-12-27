@@ -309,9 +309,13 @@ export async function spawnAndAwaitReady(spec: SpawnSpec, opts: ReadyOptions): P
     ])
     if (outcome.kind === 'ready') return { process: proc, readyVia: outcome.via }
     if (outcome.kind === 'exit') {
-      // A process that never started (ENOENT, EACCES, …) also settles `exited`.
+      // A process that never started (ENOENT, EACCES, …) also settles `exited`. The OS error stays as
+      // `cause`, so the code that says why the child could not start is not flattened into `details`.
       const failure = proc.spawnFailure()
-      if (failure) throw new AtomicCoreError('IO_ERROR', 'An input/output error occurred.', failure.message)
+      if (failure)
+        throw new AtomicCoreError('IO_ERROR', 'An input/output error occurred.', failure.message, {
+          cause: failure,
+        })
       // Give the pipes a tick to flush their last lines before classifying.
       await new Promise((r) => setTimeout(r, 10))
       const { stdout, stderr } = proc.output()
