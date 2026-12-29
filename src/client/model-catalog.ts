@@ -113,6 +113,8 @@ export function parseAtomicModelCatalog(
     ...Object.keys(fields),
   ])
     projectAtomicModelCollection(catalog, name, true, options)
+  if (catalog.collections['atomic-engine-v5-models'] !== undefined)
+    projectAtomicModelCollection(catalog, 'atomic-engine-v5-models')
   return catalog
 }
 
@@ -127,13 +129,15 @@ export function projectAtomicModelCollection(
   if (name === 'strata-models') return projectStrataCollection(catalog)
   if (name === 'fastflowlm-models') return projectFastFlowLmCollection(catalog, options)
   const collection = catalog.collections[name]
+  const v5 = name === 'atomic-engine-v5-models'
+  if (v5 && collection === undefined) return { schema_version: 1, models: [] }
   if (!collection || !record(collection.header) || collection.header.schema_version !== 1)
     throw new Error(`Missing or unsupported model collection ${name}`)
   const model = (id: unknown, variant?: unknown): AtomicCatalogRecord => {
     if (typeof id !== 'string' || !catalog.models[id]) throw new Error(`Unknown catalog model ${String(id)}`)
     const entry = catalog.models[id]
     const expectedKind =
-      name === 'recommended' || name === 'staff-picks' || name === 'atomic-engine-models'
+      name === 'recommended' || name === 'staff-picks' || name === 'atomic-engine-models' || v5
         ? 'chat'
         : name === 'atomic-prism-models'
           ? 'prism'
@@ -141,6 +145,11 @@ export function projectAtomicModelCollection(
     if (entry.kind !== expectedKind) throw new Error(`Invalid model kind in ${name}`)
     if (typeof variant !== 'string' || !record(entry.variants[variant]))
       throw new Error(`Unknown catalog variant ${String(variant)} of ${id}`)
+    if (v5) {
+      const runtime = entry.variants[variant].runtime
+      if (variant !== 'atomic-engine' || (runtime !== 'muse-glimmer' && runtime !== 'nemochonk'))
+        throw new Error(`Invalid adapter 5 selection for ${id}`)
+    }
     const data = structuredClone(entry.definition)
     if (!pinned)
       for (const path of entry.omit_revisions ?? []) {
@@ -155,7 +164,7 @@ export function projectAtomicModelCollection(
     return data
   }
   if (name !== 'recommended') {
-    const field = name === 'atomic-engine-models' ? 'models' : fields[name]
+    const field = name === 'atomic-engine-models' || v5 ? 'models' : fields[name]
     if (!field || !Array.isArray(collection.entries)) throw new Error(`Invalid model collection ${name}`)
     return {
       ...collection.header,

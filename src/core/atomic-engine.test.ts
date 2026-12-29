@@ -621,12 +621,12 @@ async function setupNano(
   split = false,
   window = 32768,
   weights: Buffer = Buffer.from('first'),
-  ready?: number
+  ready?: number,
+  name = 'Lab/Nano'
 ) {
   const native = vi.fn(() => {
     throw new Error('captured native launch')
   })
-  const name = 'Lab/Nano'
   const draft = 'trusted123'
   const quant = {
     ...variant.quants[0]!,
@@ -881,3 +881,324 @@ it.each([131072, 262144, 1_048_576])(
   },
   15000
 )
+
+it.each(['IQ2_M', 'Q4_K_M', 'MXFP4_MOE'])(
+  'reuses the nested Nano %s id and verifies every shard',
+  async (suffix) => {
+    const leaf = 'NemoChonk-Nano-95B-A7B-Preview-' + suffix
+    const name = 'AtomicChat/' + leaf
+    const old = name + '/' + leaf
+    const split = suffix !== 'IQ2_M'
+    const { data, runtime, check, native } = await setupNano(split, 1_048_576, undefined, undefined, name)
+    try {
+      const first = split ? leaf + '-00001-of-00002.gguf' : 'model.gguf'
+      for (const id of [old, name + '/Other', old.replace('AtomicChat/', 'Other/')]) {
+        const dir = await data.writeModel(
+          id,
+          { model_path: 'llamacpp/models/' + id + '/' + first },
+          { ggufBytes: Buffer.from('first') }
+        )
+        if (split) await writeFile(resolve(dir, leaf + '-00002-of-00002.gguf'), 'last')
+      }
+      expect((await check({})).models).toMatchObject([{ id: old, runtime: 'nemochonk' }])
+      await expect(runtime.load(old)).rejects.toThrow('captured native launch')
+      const last = split ? leaf + '-00002-of-00002.gguf' : first
+      await writeFile(resolve(data.root, 'llamacpp/models', old, last), split ? 'fake' : 'wrong')
+      await expect(runtime.load(old)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
+      expect(native).toHaveBeenCalledTimes(1)
+    } finally {
+      await runtime.shutdown()
+      await data.cleanup()
+    }
+  }
+)
+
+it.each(['IQ4_XS', 'GSQ-RCO-7460M-IQ2_XXS_XS'])(
+  'recognizes a sanitized Muse %s registration without trusting its bytes',
+  async (suffix) => {
+    const id = 'AtomicChat/Muse-Glimmer-1_5-30B-' + suffix
+    const isMetal = suffix === 'IQ4_XS'
+    const quant = {
+      ...variant.quants[0]!,
+      model_id: id.replace('1_5', '1.5'),
+      model_repo: 'AtomicChat/Muse-Glimmer-1.5-30B-GGUF',
+      runtime: 'muse-glimmer' as const,
+      weights: [pinBytes('pinned')],
+      context_length: 4096,
+      tools: false,
+      reasoning: false,
+      mtp: false,
+    }
+    const cuda = {
+      ...variant,
+      target: 'linux-x86_64-cuda13',
+      minimum_driver: '580.65',
+      gpu_architectures: ['sm_120'],
+      quants: [quant],
+    }
+    const { data, check, runtime } = await setup({
+      platform: isMetal ? 'darwin' : 'linux',
+      facts: async () =>
+        isMetal
+          ? metal
+          : {
+              os: 'linux',
+              arch: 'x64',
+              glibcVersion: '2.40',
+              ramBytes: 64e9,
+              devices: [
+                {
+                  id: 'gpu0',
+                  unified: false,
+                  vendor: 'nvidia',
+                  ordinal: 0,
+                  architecture: 'sm_120',
+                  driverVersion: '595.91',
+                  memoryBytes: 32e9,
+                },
+              ],
+            },
+      build: async (): Promise<Build> => ({
+        dir: data.root,
+        tag: release.tag,
+        backend_id: isMetal ? variant.target : cuda.target,
+        origin: 'downloaded',
+        installed_at_ms: 0,
+        published_at: null,
+        atomicVariant: isMetal ? { ...variant, quants: [quant] } : cuda,
+      }),
+    })
+    try {
+      await data.writeModel(id, {}, { ggufBytes: Buffer.from('forged') })
+      await data.writeModel(id.replace('AtomicChat/', 'Other/'), {}, { ggufBytes: Buffer.from('pinned') })
+      expect((await check({})).models).toMatchObject([{ id, runtime: 'muse-glimmer' }])
+      await expect(runtime.load(id)).rejects.toMatchObject({
+        code: 'MODEL_INCOMPATIBLE',
+        message: expect.stringContaining('GGUF files'),
+      })
+    } finally {
+      await data.cleanup()
+    }
+  }
+)
+
+it.each([
+  [24, 4096],
+  [48, 32768],
+])('plans the Muse tools window on a %i GiB Mac', async (gib, recommendedCtx) => {
+  const name = 'AtomicChat/Muse-Glimmer-1.5-30B-IQ4_XS'
+  const quant = {
+    model_repo: 'AtomicChat/Muse-Glimmer-1.5-30B-GGUF',
+    model_id: name,
+    runtime: 'muse-glimmer' as const,
+    tools: true,
+    mtp: false,
+    reasoning: false,
+    weights: [pinBytes('weight')],
+    context_length: 32768,
+  }
+  const memoryBytes = gib * 2 ** 30
+  const { data, check, runtime } = await setup({
+    facts: async () => ({
+      ...metal,
+      ramBytes: memoryBytes,
+      devices: [{ ...metal.devices[0]!, memoryBytes }],
+    }),
+    build: async (): Promise<Build> => ({
+      dir: data.root,
+      tag: release.tag,
+      backend_id: variant.target,
+      origin: 'downloaded',
+      installed_at_ms: 0,
+      published_at: null,
+      atomicVariant: { ...variant, quants: [quant] },
+    }),
+  })
+  try {
+    await data.writeModel(name, {}, { ggufBytes: Buffer.from('weight') })
+    expect((await check({})).models[0]).toMatchObject({
+      contextPlan: { recommendedCtx, maxCtx: 32768 },
+      capabilities: { tools: true, reasoning: false },
+    })
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})
+
+it('v5 uses the original verified Muse filename, selectors and EOS without Qwen flags or forced drafting', async () => {
+  const native = vi.fn(() => {
+    throw new Error('captured Muse launch')
+  })
+  const name = 'AtomicChat/Muse-Glimmer-1.5-30B-IQ4_XS'
+  const files = ['selector.bin', 'vocab.bin'].map((name) => ({ name, ...pinBytes(name) }))
+  const quant = {
+    model_repo: 'AtomicChat/Muse-Glimmer-1.5-30B-GGUF',
+    model_id: name,
+    runtime: 'muse-glimmer' as const,
+    tools: false,
+    mtp: false,
+    reasoning: false,
+    weights: [pinBytes('weight')],
+    context_length: 4096,
+    dflash2: { ...pinBytes('draft'), revision: '619390072127e77440c743b493326064e7d00146' },
+  }
+  const v = {
+    ...variant,
+    quants: [quant],
+    muse_assets: { repo: quant.model_repo, revision: '2c196a1998a5cc4555840d64655386d1014014ea', files },
+  }
+  const downloader = {
+    download: vi.fn<downloads.Downloader['download']>(async (_task, [item]) => {
+      await writeFile(item!.save_path, 'draft')
+    }),
+    cancel: vi.fn(),
+  }
+  const { data, check, runtime } = await setup({
+    native,
+    downloader,
+    env: {
+      STRATA_MUSE_TREE_WEIGHTS: 'untrusted',
+      STRATA_MUSE_DRAFT_IDS: 'untrusted',
+      STRATA_MUSE_REPEAT_NET: 'untrusted',
+    },
+    build: async (): Promise<Build> => ({
+      dir: data.root,
+      tag: release.tag,
+      backend_id: v.target,
+      origin: 'downloaded',
+      installed_at_ms: 0,
+      published_at: null,
+      atomicVariant: v,
+      atomicRelease: { ...release, adapter_version: 5, variants: [v] },
+    }),
+  })
+  try {
+    const dir = await data.writeModel(name, {}, { ggufBytes: Buffer.from('weight') })
+    const path = resolve(dir, 'Muse-Glimmer-1.5-30B-IQ4_XS.gguf')
+    const assets = resolve(data.root, 'muse-assets')
+    await mkdir(assets)
+    for (const file of files) await writeFile(resolve(assets, file.name), file.name)
+    expect((await check({})).models[0]).toMatchObject({
+      runtime: 'muse-glimmer',
+      contextPlan: { recommendedCtx: 4096, basis: 'unified' },
+      capabilities: { reasoning: false, mtp: false, tools: false },
+    })
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    for (const context_length of [1, 4097])
+      await expect(runtime.load(name, { overrides: { context_length } })).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT',
+      })
+    await expect(runtime.load(name)).rejects.toThrow('captured Muse launch')
+    expect((await stat(path)).ino).toBe((await stat(resolve(dir, 'model.gguf'))).ino)
+    const flags = [
+      '--serve',
+      '--auto',
+      '--model',
+      path,
+      '--max-context',
+      '4096',
+      '--eos-ids',
+      '200008,200001',
+      '--muse-assets',
+      assets,
+    ]
+    expect(native).toHaveBeenLastCalledWith(expect.any(String), flags, 4096, 'darwin', {}, undefined)
+    const draft = resolve(dir, 'dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf')
+    expect(downloader.download).toHaveBeenCalledOnce()
+    expect((await stat(draft)).size).toBe(quant.dflash2.size)
+    await expect(runtime.load(name)).rejects.toThrow('captured Muse launch')
+    expect(native).toHaveBeenLastCalledWith(expect.any(String), flags, 4096, 'darwin', {}, undefined)
+    await writeFile(draft, 'other')
+    await expect(runtime.load(name, { overrides: { download_dflash2: true } })).rejects.toThrow(
+      'captured Muse launch'
+    )
+    expect(native).toHaveBeenLastCalledWith(
+      expect.any(String),
+      [...flags, '--no-draft'],
+      4096,
+      'darwin',
+      {},
+      undefined
+    )
+    expect(downloader.download).toHaveBeenCalledOnce()
+    await writeFile(resolve(assets, 'vocab.bin'), 'other.bin')
+    await expect(runtime.load(name)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
+    await writeFile(resolve(assets, 'vocab.bin'), 'vocab.bin')
+    await writeFile(resolve(dir, 'model.gguf'), 'broken')
+    await expect(runtime.load(name)).rejects.toMatchObject({ code: 'MODEL_INCOMPATIBLE' })
+    expect(native).toHaveBeenCalledTimes(3)
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})
+
+it('v5 downloads Nano drafts on load by default and respects an explicit opt-out', async () => {
+  const native = vi.fn(() => {
+    throw new Error('captured Nano launch')
+  })
+  const download = vi.fn<downloads.Downloader['download']>(async (_task, [item]) => {
+    await writeFile(item!.save_path, 'draft')
+  })
+  const quant = {
+    ...variant.quants[0]!,
+    model_repo: 'AtomicChat/NemoChonk-Nano-95B-A7B-GGUF',
+    runtime: 'nemochonk' as const,
+    context_length: 1048576,
+    tools: false,
+    mtp: false,
+    reasoning: true,
+    weights: [pinBytes('weight')],
+    dflash2: { ...pinBytes('draft'), revision: '2c976a2ae843a4847bb681f62ece2e378c495f6e' },
+  }
+  const v = { ...variant, quants: [quant] }
+  const { data, runtime, check } = await setup({
+    native,
+    downloader: { download, cancel: vi.fn() },
+    build: async (): Promise<Build> => ({
+      dir: data.root,
+      tag: release.tag,
+      backend_id: v.target,
+      origin: 'downloaded',
+      installed_at_ms: 0,
+      published_at: null,
+      atomicVariant: v,
+      atomicRelease: { ...release, adapter_version: 5, variants: [v] },
+    }),
+  })
+  try {
+    await data.writeModel(id, {}, { ggufBytes: Buffer.from('weight') })
+    expect((await check({})).models[0]?.runtime).toBe('nemochonk')
+    await expect(runtime.load(id, { overrides: { download_dflash2: 'yes' } })).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+    })
+    await expect(runtime.load(id, { overrides: { download_dflash2: false } })).rejects.toThrow(
+      'captured Nano launch'
+    )
+    expect(download).not.toHaveBeenCalled()
+    const proxy = { url: 'http://localhost:8080', username: 'test', password: 'example' }
+    await expect(runtime.load(id, { proxy })).rejects.toThrow('captured Nano launch')
+    expect(download).toHaveBeenCalledOnce()
+    const item = download.mock.calls[0]![1][0]!
+    expect(item.proxy).toEqual(proxy)
+    expect(item.url).toBe(
+      'https://huggingface.co/' +
+        quant.model_repo +
+        '/resolve/' +
+        quant.dflash2.revision +
+        '/dflash2/model.safetensors'
+    )
+    expect(native).toHaveBeenLastCalledWith(
+      expect.any(String),
+      ['--serve', '--model', expect.any(String), '--auto', '--context-cap', '1048576'],
+      { cap: 1048576 },
+      'darwin',
+      {},
+      undefined
+    )
+  } finally {
+    await runtime.shutdown()
+    await data.cleanup()
+  }
+})

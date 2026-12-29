@@ -46,6 +46,18 @@ export const SETTINGS_FILE_VERSION = 1
 
 export type ProviderValues = Record<string, unknown>
 
+function canonicalProviderWrite(provider: LocalProviderId, values: ProviderValues) {
+  const canonical = canonicalizeSettingValues(provider, values)
+  if (provider === 'strata') parseStrataSettings(canonical)
+  if (provider === 'atomic-engine') {
+    if (canonical.download_dflash2 !== undefined && typeof canonical.download_dflash2 !== 'boolean')
+      throw new AtomicCoreError('INVALID_ARGUMENT', 'Expected a boolean for download_dflash2.')
+    parseMayaSettings(canonical)
+  }
+  if (provider === 'splash') parseSplashSettings(canonical)
+  return canonical
+}
+
 /** Per-provider runtime facts the app kept as loose `localStorage` keys; all `string | null` there too. */
 export interface ProviderRuntimeState {
   backend_type: string | null
@@ -442,10 +454,7 @@ export class SettingsStore {
     options: UpdateOptions = {}
   ): Promise<UpdateResult> {
     assertProvider(provider)
-    const canonical = canonicalizeSettingValues(provider, patch)
-    if (provider === 'strata') parseStrataSettings(canonical)
-    if (provider === 'atomic-engine') parseMayaSettings(canonical)
-    if (provider === 'splash') parseSplashSettings(canonical)
+    const canonical = canonicalProviderWrite(provider, patch)
     return this.mutate(options, (doc) =>
       applyPatch(doc.providers[provider], canonical, (key, value) => ({ scope: provider, key, value }))
     )
@@ -506,10 +515,7 @@ export class SettingsStore {
     options: ImportOptions = {}
   ): Promise<ImportResult> {
     assertProvider(provider)
-    const canonicalLegacy = canonicalizeSettingValues(provider, legacyValues)
-    if (provider === 'strata') parseStrataSettings(canonicalLegacy)
-    if (provider === 'atomic-engine') parseMayaSettings(canonicalLegacy)
-    if (provider === 'splash') parseSplashSettings(canonicalLegacy)
+    const canonicalLegacy = canonicalProviderWrite(provider, legacyValues)
     const hash = legacyHash(canonicalLegacy)
     let outcome: ImportOutcome = { status: 'unchanged', applied: [], conflicts: [] }
 
@@ -517,7 +523,14 @@ export class SettingsStore {
       const record = doc.state.migrations[provider] ?? null
       // A first import has no base of its own: the provider's defaults stand in, so a value the CLI
       // already changed reads as a change rather than as where both sides started.
-      const base = record?.baseline ?? canonicalProviderDefaults(provider)
+      const prior = record?.baseline
+      // Older desktop snapshots predate draft downloads. Both sides started
+      // with the new default, so a first explicit opt-out is a one-sided edit.
+      const base = !prior
+        ? canonicalProviderDefaults(provider)
+        : provider === 'atomic-engine' && !('download_dflash2' in prior)
+          ? { ...prior, download_dflash2: canonicalProviderDefaults(provider).download_dflash2 }
+          : prior
       const core = doc.providers[provider]
       const plan = planImport(base, core, canonicalLegacy, options.resolutions ?? {})
       const status = classifyImport(record?.legacy_hash ?? null, record?.baseline != null, hash, plan)
@@ -568,6 +581,12 @@ export class SettingsStore {
           `settings revision conflict: expected ${revision}, current ${doc.revision}`,
           this.path
         )
+      }
+      // The desktop PATCHes this checkbox directly, then mirrors and acknowledges it.
+      // The next import must not mistake that mirror for a new edit over a later CLI change.
+      if (scope === 'atomic-engine' && record.baseline && 'download_dflash2' in record.baseline) {
+        record.baseline.download_dflash2 = doc.providers[scope].download_dflash2
+        record.legacy_hash = legacyHash(record.baseline)
       }
       const acknowledged = doc.revision + 1
       record.acknowledged_revision = acknowledged

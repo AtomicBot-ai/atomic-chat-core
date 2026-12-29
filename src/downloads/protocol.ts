@@ -143,8 +143,16 @@ export function classifyDownloadStatus(status: number, body: string): DownloadRe
 /** Lives in `contracts/backend-advisor.ts` now (the advisor routes carry it); re-exported so nothing here moves. */
 export type { ProxyConfig } from '../contracts/index.js'
 
+// Control requests arrive as JSON. Iterating a string such as "*.internal" would
+// treat its first character as an exception for every host.
+function validProxyList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+}
+
 /** Same rules as `validate_proxy_config`; returns the error text or `undefined`. */
 export function validateProxyConfig(config: ProxyConfig): string | undefined {
+  if (config.no_proxy != null && !validProxyList(config.no_proxy))
+    return 'Expected no_proxy to be a string array'
   let url: URL
   try {
     url = new URL(config.url)
@@ -166,7 +174,7 @@ export function validateProxyConfig(config: ProxyConfig): string | undefined {
 
 /** `*` matches everything, `*.domain` matches by suffix, otherwise exact host match. */
 export function shouldBypassProxy(url: string, noProxy: string[]): boolean {
-  if (noProxy.length === 0) return false
+  if (!validProxyList(noProxy) || noProxy.length === 0) return false
   let host: string
   try {
     host = new URL(url).hostname

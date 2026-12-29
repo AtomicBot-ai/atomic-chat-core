@@ -15,6 +15,7 @@
 
 import { AtomicCoreError } from '../../contracts/index.js'
 import type { LlamacppConfig, LocalProviderId } from '../../contracts/index.js'
+import { dflashSpecType } from '../../speculative/dflash-registry.js'
 import { f32Differs, formatRustF32 } from '../../util/index.js'
 import { REASONING_BUDGET_MESSAGE } from './generation-limits.js'
 
@@ -407,7 +408,7 @@ export function planLlamaArgs(config: LlamacppConfig, input: LlamaArgsInput): Ll
     }
     if (!cfg.dflash_spec_supported) {
       warnings.push(
-        `DFlash requested for backend ${version}/${backend} but this llama.cpp build does not advertise --spec-type draft-dflash; loading without DFlash`
+        `DFlash requested for backend ${version}/${backend} but this llama.cpp build does not advertise --spec-type ${dflashSpecType(input.modelId)}; loading without DFlash`
       )
       return
     }
@@ -415,7 +416,7 @@ export function planLlamaArgs(config: LlamacppConfig, input: LlamaArgsInput): Ll
       '--model-draft',
       cfg.dflash_draft_path,
       '--spec-type',
-      'draft-dflash',
+      dflashSpecType(input.modelId),
       '--spec-draft-n-max',
       String(cfg.dflash_n_max > 0 ? cfg.dflash_n_max : 15)
     )

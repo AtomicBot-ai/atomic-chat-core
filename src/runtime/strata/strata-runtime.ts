@@ -414,7 +414,10 @@ export class StrataRuntime implements LocalRuntime {
   async recreateSession(modelId: string) {
     if (!this.findSession(modelId)) return { ok: false as const, reason: 'not-loaded' as const }
     if (!(await this.unload(modelId)).success) throw busy(this.name)
-    return { ok: true as const, session: await this.load(modelId) }
+    // Recreate has no request proxy or load cancellation handle. Only reuse local drafts.
+    const options =
+      this.options.provider === 'atomic-engine' ? { overrides: { download_dflash2: false } } : {}
+    return { ok: true as const, session: await this.load(modelId, options) }
   }
 
   async shutdown(): Promise<void> {

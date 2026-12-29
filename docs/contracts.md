@@ -500,13 +500,81 @@ setting always requests a fixed window and cannot silently shrink.
 Nano accepts text with an optional initial system message. Set
 `reasoning_effort` to `low` (default), `high` or `max`. Both streamed and
 ordinary chat responses separate `reasoning_content` from the final text.
-Images, tool calls and constrained output are unavailable.
+Images and constrained output are unavailable. Adapter 4 has no tool support.
 
 The optional per-quant `dflash2` pin contains `size` and `sha256` for a local
 `dflash2/model.safetensors` beside the GGUF or one directory above split
 weights. A mismatched or unpinned file disables drafting. Without a local
 file the worker can still use prompt lookup. The Qwen4 draft installed with
-the engine is separate. Core does not download the Nano draft.
+the engine is separate. Adapter 4 uses only local Nano drafts.
+
+Adapter 5 (atomic-engine `atomic-v0.1.66-r16`, Core 0.26.10) adds Nano on
+Apple Silicon Metal and Muse on Metal and x86-64 CUDA 13. Nano Auto always
+negotiates the window with `--context-cap` on this adapter. IQ2_M is available
+on both backends. Q4_K_M and MXFP4_MOE are split CUDA weights.
+
+Nano entries with adapter 5 and `tools: true` accept OpenAI function tools.
+Use `tool_choice: "auto"` (default) or `"none"`. Forced selection and
+`strict: true` are unsupported. Both JSON and SSE report a complete group
+of calls with `finish_reason: "tool_calls"`. Return one `role: "tool"`
+message per ID using `tool_call_id`. Core orders the results by the original
+calls before encoding the next turn. Clients must validate arguments against
+their schemas and authorize execution. Core checks declared names and JSON
+objects. Existing adapter 5 entries with `tools: false` retain text chat.
+
+Muse check rows use `runtime: "muse-glimmer"`. Adapter 5 entries with
+`tools: true` accept the same function choices and result protocol as Nano.
+Core renders the GGUF's ATEM format. Only a complete call addressed to a
+declared function can produce a tool delta. Core checks required fields,
+additional properties and basic parameter types. Clients must still validate
+the full schema and authorize execution. Reasoning stays private. Vision,
+structured output and MTP are unavailable.
+
+The tools profile allows 32,768 tokens. Auto recommends this window with
+at least 48 GB unified memory or 24 GB discrete GPU memory and 4,096
+otherwise. Check `activeContextLength` after loading. Older Muse entries
+with `tools: false` retain the 4,096-token text profile. Load verifies
+each Muse GGUF and the variant's `muse_assets` pins by size and SHA-256.
+The build installer fetches `muse-assets/<name>` from the specified repository
+and revision into `<data>/atomic-engine/backends/<tag>/<target>/muse-assets/`.
+Metal needs `selector.bin` and `vocab.bin`, Linux needs `muse-rep.bin` and
+`selector.bin`, and Windows needs only `muse-rep.bin`. For managed `model.gguf`
+Core creates a same-directory hard link named `Muse-Glimmer-1.5-30B-IQ4_XS.gguf`
+on Metal or `Muse-Glimmer-1.5-30B-GSQ-RCO-7460M-IQ2_XXS_XS.gguf` on CUDA.
+The registry path stays unchanged. The former `1_5` spelling for the two
+Muse profiles and the nested `AtomicChat/<name>/<name>` ids for Nano
+resolve to the same pins as their catalog ids. Every spelling requires the
+same SHA-256 checks for all weight files at launch.
+
+The provider boolean `download_dflash2` defaults to true and can be overridden
+per load. Provider updates and imports reject non-boolean values after
+canonicalization. A load can supply a request-only `proxy` with `no_proxy`
+as an array of strings or null. Invalid exclusions skip the optional transfer.
+Session recreation never starts a draft download because it has no request
+proxy or load cancellation handle. Adapter 5 per-quant draft pins include a repository revision.
+When enabled and no sibling is present, the first eligible load downloads
+`dflash2/model.safetensors` for Nano or `dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf`
+for Muse (Metal and Linux only) from `model_repo`. The resumable download
+uses `<data>/atomic-engine/cache/dflash2/<sha256>/<filename>`, shared across
+quants. Core links verified bytes beside managed weights at the same relative
+path as in the repository. Imported files are read-only. A verified sibling
+is eligible even with downloads off. An unverified sibling disables drafting.
+An absent draft leaves the worker free to choose repeat or lookup.
+Optional downloads allow three seconds for headers and eight seconds per
+network read with no backoff. A subsequent load can resume the partial.
+An invalid single-link cache file is moved into a private `.invalid-*`
+directory before another download. An unsafe or shared file is left intact.
+
+On Linux, r16 Muse only downloads or uses DFlash2 for the selected GPU's
+exact CUDA name. `NVIDIA GeForce RTX 3060` requires more than 11 GiB total.
+`NVIDIA GeForce RTX 3090`, `NVIDIA GeForce RTX 4090`, `NVIDIA GeForce RTX 5090`,
+`NVIDIA GeForce RTX 5060 Ti` and `NVIDIA GB10` require more than 14 GiB total.
+The worker still checks free memory and the full allocation budget at startup.
+On Windows and outside these Linux profiles, an existing sibling can
+interfere with repeat decoding. Core exposes managed weights through a hard link with the original
+CUDA filename in `.atomic-muse-repeat/` beside the weights. This directory
+must be free of the draft. External imports with a sibling use `--no-draft`
+outside these profiles because Core cannot create an isolated alias there.
 
 ## Splash additive control contract
 

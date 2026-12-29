@@ -1029,6 +1029,7 @@ export async function createAtomicCore(
       log,
     })
     const atomicEngine = wireAtomicEngine({
+      downloader,
       log,
       layout,
       platform,

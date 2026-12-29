@@ -31,6 +31,8 @@ export interface DflashDraft {
   draftSha256: string
   /** Pinned byte size of the draft file for download validation. */
   draftSize: number
+  revision?: string
+  previous?: { filename: string; size: number; sha256: string }
 }
 
 interface DflashRegistryEntry {
@@ -77,7 +79,36 @@ function atomicQ8Draft(
   }
 }
 
+// Both Muse checkpoints use the original DFlash2 selector. Match only
+// published AtomicChat target IDs, including the legacy 1_5 spelling.
+export function dflashSpecType(modelId: string): 'draft-dflash' | 'draft-dflash2' {
+  const muse =
+    /^AtomicChat\/Muse-Glimmer-1[._]5-30B-(?:Uncensored-)?(?:Q[26]_K|Q[345]_K_M|Q8_0|IQ2_(?:XXS|XS|S|M)|IQ3_(?:XXS|S)|IQ4_XS|AD-IQ2_(?:V2|XXXXS)|(?:GSQ-)?RCO-\d+M-IQ[23]_[A-Z_]+)$/i
+  return muse.test(modelId) ? 'draft-dflash2' : 'draft-dflash'
+}
+
 const REGISTRY: readonly DflashRegistryEntry[] = [
+  {
+    matches: (id) => dflashSpecType(id) === 'draft-dflash2',
+    drafts: [
+      {
+        quant: 'Q4_0',
+        repo: 'AtomicChat/Muse-Glimmer-1.5-30B-GGUF',
+        draftFilename: 'dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf',
+        revision: '619390072127e77440c743b493326064e7d00146',
+        draftSize: 1573620736,
+        draftSha256: 'ade49be1cfe1eb9c697431ebd0c86533529207ce19bebc8b98d1ecabe755611a',
+      },
+      {
+        quant: 'Q8_0',
+        repo: 'AtomicChat/Muse-Glimmer-1.5-30B-GGUF',
+        draftFilename: 'dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf',
+        revision: '619390072127e77440c743b493326064e7d00146',
+        draftSize: 2959526912,
+        draftSha256: 'b261158ba7a3944c723da189adaa5f0f92fefe71310b4e7ae4bdd96c02331235',
+      },
+    ],
+  },
   {
     matches: (id) => compactId(id).includes('qwen3codernext'),
     drafts: [
@@ -176,6 +207,11 @@ const REGISTRY: readonly DflashRegistryEntry[] = [
         quant: 'Q8_0',
         repo: 'AtomicChat/Qwen3.5-9B-DFlash-GGUF',
         draftFilename: 'Qwen3.5-9B-DFlash.Q8_0.gguf',
+        previous: {
+          filename: 'qwen3.5-9b-dflash-Q8_0.gguf',
+          size: 1383768256,
+          sha256: 'e46abf5f10fb076050b4d42ea96726c656699e21a87c1c8bb3e59a2cc7e0f7ae',
+        },
         draftSha256: '27b9d18e605aea9c50ef506e4b63921e0dc624cc91c63c60617a8295f153d436',
         draftSize: 1383768224,
       },
@@ -273,6 +309,11 @@ const REGISTRY: readonly DflashRegistryEntry[] = [
         quant: 'Q8_0',
         repo: 'AtomicChat/Qwen3.6-27B-DFlash-GGUF',
         draftFilename: 'Qwen3.6-27B-DFlash.Q8_0.gguf',
+        previous: {
+          filename: 'Qwen3.6-27B-DFlash-Q8_0.gguf',
+          size: 1849481536,
+          sha256: 'c37b84724fa58cc5c6b545d8b96f8617a8c3bd7f018bf608feef4d3460e0575e',
+        },
         draftSha256: 'b9be52167d0b4f5cbaffba6658bcb20dd814ad4e5846532353c165ccf97e47a1',
         draftSize: 1849481472,
       },
@@ -297,6 +338,17 @@ export const DFLASH_DRAFT_FILENAMES: readonly string[] = REGISTRY.flatMap((entry
 )
 
 export const DEFAULT_DFLASH_DRAFT_QUANT = 'Q8_0'
+
+// The desktop historically renamed downloaded Qwen drafts by quantization.
+export function dflashFilenames(modelId: string, draft: DflashDraft): string[] {
+  if (dflashSpecType(modelId) === 'draft-dflash2') return [draft.draftFilename]
+  const suffix = draft.quant === 'Q4_K_M' ? '' : '-' + draft.quant.toLowerCase()
+  return [
+    draft.draftFilename,
+    ...(draft.previous ? [draft.previous.filename] : []),
+    'dflash-draft' + suffix + '.gguf',
+  ]
+}
 
 function normalizeId(modelId: string): string {
   return modelId.toLowerCase()
@@ -326,5 +378,5 @@ export function checkDflashSupport(modelId: string): boolean {
 
 /** Build the Hugging Face resolve URL for a DFlash draft. */
 export function dflashDraftUrl(draft: DflashDraft): string {
-  return `https://huggingface.co/${draft.repo}/resolve/main/${draft.draftFilename}`
+  return `https://huggingface.co/${draft.repo}/resolve/${draft.revision ?? 'main'}/${draft.draftFilename}`
 }

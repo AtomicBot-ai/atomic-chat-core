@@ -9,7 +9,7 @@
  * cases; their adapters keep that wording for the webview where it matters.
  */
 
-import type { LocalProviderId, SessionInfo, UnloadResult } from '../../contracts/index.js'
+import type { LocalProviderId, ProxyConfig, SessionInfo, UnloadResult } from '../../contracts/index.js'
 import type { GpuOccupancy } from './gpu-occupancy.js'
 
 /** What `autoIncreaseCtx` did, or why it declined to do anything. */
@@ -32,6 +32,8 @@ export type RecreateResult = { ok: true; session: SessionInfo } | { ok: false; r
 export interface LocalLoadOptions {
   /** Per-model settings, canonical keys (the `settings` argument of an extension's `load()`). */
   overrides?: Record<string, unknown>
+  /** Request-only proxy for atomic-engine draft downloads. Never persist with model settings. */
+  proxy?: ProxyConfig | null
   isEmbedding?: boolean
   /** Use this executable instead of resolving one (CLI `--bin`, or a resources folder). */
   exePath?: string

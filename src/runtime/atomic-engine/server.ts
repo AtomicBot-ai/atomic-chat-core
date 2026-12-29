@@ -19,12 +19,68 @@ import {
   sseFramer,
   type Delta,
 } from '../shared/index.js'
-import type { AtomicProcess } from './process.js'
+import type { AtomicProcess, AtomicSampling } from './process.js'
 import { mayaPrompt, mayaToolCalls, dsml } from './maya-prompt.js'
 import { mayaPictures, type MayaWorker } from './maya-image.js'
 import { nanoPrompt } from './nano-prompt.js'
+import { NanoReplyParser } from './nano-reply.js'
+import { musePrompt } from './muse-prompt.js'
+import { MuseReplyParser } from './muse-reply.js'
 import { qwenPrompt, qwenToolCall } from './prompt.js'
 import type { QwenTokenizer } from './tokenizer.js'
+
+// Nano and Muse use r16's text GEN protocol. Resolve the no-cap sentinels
+// before the shared OpenAI parser rounds nonpositive limits up to one.
+function textGeneration(body: Record<string, unknown>, context: number) {
+  function limit(key: string) {
+    const raw = body[key]
+    if (raw == null) return
+    const value = typeof raw === 'string' && /^[+-]?\d+$/.test(raw) ? Number(raw) : raw
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < -1)
+      throw invalidRequest('Expected a whole token limit of -1 or more.', key)
+    return value
+  }
+  const completion = limit('max_completion_tokens')
+  const legacy = limit('max_tokens')
+  const max = completion || legacy || 0
+
+  function parameter(key: string, alias?: string) {
+    const raw = body[key] ?? (alias ? body[alias] : undefined)
+    if (raw == null) return
+    const value = typeof raw === 'string' && raw.trim() ? Number(raw) : raw
+    if (typeof value !== 'number' || !Number.isFinite(Math.fround(value)))
+      throw invalidRequest('Expected a numeric sampling parameter.', key)
+    return value
+  }
+  const topP = parameter('top_p')
+  const topK = parameter('top_k')
+  const min = parameter('min_p')
+  const repeatKey = body.repetition_penalty != null ? 'repetition_penalty' : 'repeat_penalty'
+  const repeat = parameter(repeatKey)
+  const frequency = parameter('frequency_penalty')
+  const presence = parameter('presence_penalty')
+  const window = parameter('penalty_last_n', 'repeat_last_n')
+  if (topP !== undefined && (topP < 0 || topP > 1))
+    throw invalidRequest('Expected a probability between 0 and 1.', 'top_p')
+  if (min !== undefined && (min < 0 || min > 1))
+    throw invalidRequest('Expected a probability between 0 and 1.', 'min_p')
+  if (topK !== undefined && (!Number.isInteger(topK) || topK < 0 || topK > 2147483647))
+    throw invalidRequest('Expected a nonnegative whole top_k.', 'top_k')
+  // The worker parses a float and divides positive logits by this value.
+  if (repeat !== undefined && Math.fround(repeat) <= 0)
+    throw invalidRequest('Expected a positive repetition penalty.', repeatKey)
+  if (window !== undefined && (!Number.isInteger(window) || window > 2147483647))
+    throw invalidRequest('Expected a whole penalty window.', 'penalty_last_n')
+  const sampler: AtomicSampling = {}
+  if (min) sampler.minP = min
+  if (repeat !== undefined && repeat !== 1) sampler.penaltyRepeat = repeat
+  if (frequency) sampler.penaltyFreq = frequency
+  if (presence) sampler.penaltyPresent = presence
+  // The native default window is zero, which would disable all penalties.
+  if (sampler.penaltyRepeat !== undefined || frequency || presence)
+    sampler.penaltyLastN = window && window > 0 ? window : 64
+  return { request: { ...body, max_completion_tokens: max > 0 ? max : context }, sampler }
+}
 
 export async function exposeAtomicEngine(
   engine: Pick<AtomicProcess, 'generate'>,
@@ -58,11 +114,17 @@ export async function exposeAtomicEngine(
         throw invalidRequest('Unknown Atomic Engine session model.', 'model')
       await lock.run(async () => {
         if (shutdown.signal.aborted || requestAborted(req, res)) return
-        const { chat, ids, thinking } = (maya ? mayaPrompt : tokenizer.nano ? nanoPrompt : qwenPrompt)(
-          body,
-          caps,
-          tokenizer
-        )
+        const prompt = maya
+          ? mayaPrompt
+          : tokenizer.nano
+            ? nanoPrompt
+            : tokenizer.muse
+              ? musePrompt
+              : qwenPrompt
+        const generation =
+          (tokenizer.muse || tokenizer.nano) && isRecord(body) ? textGeneration(body, context) : undefined
+        const rendered = prompt(generation?.request ?? body, caps, tokenizer)
+        const { chat, ids, thinking } = rendered
         const abort = new AbortController()
         const signal = AbortSignal.any([abort.signal, shutdown.signal])
         const onClose = () => abort.abort()
@@ -80,13 +142,22 @@ export async function exposeAtomicEngine(
               'invalid_request_error',
               'context_length_exceeded'
             )
-          const parser = new GeniexReplyParser(
-            chat.stop,
-            !!chat.tools,
-            undefined,
-            (b) => (maya ? mayaToolCalls : qwenToolCall)(b, chat.tools ?? []),
-            maya ? dsml : undefined
-          )
+          const parser =
+            'nanoTools' in rendered
+              ? new NanoReplyParser(chat.stop, rendered.nanoTools)
+              : tokenizer.muse
+                ? new MuseReplyParser(
+                    chat.stop,
+                    chat.tools ?? [],
+                    !isRecord(body) || body.parallel_tool_calls !== false
+                  )
+                : new GeniexReplyParser(
+                    chat.stop,
+                    !!chat.tools,
+                    undefined,
+                    (b) => (maya ? mayaToolCalls : qwenToolCall)(b, chat.tools ?? []),
+                    maya ? dsml : undefined
+                  )
           if (thinking) parser.add('<think>')
           const framer = sseFramer('chatcmpl-' + randomUUID(), Math.floor(Date.now() / 1000), model)
           const open = () => {
@@ -112,11 +183,18 @@ export async function exposeAtomicEngine(
             const result = await engine.generate(
               ids,
               max,
-              chat.sampler,
+              generation ? { ...chat.sampler, ...generation.sampler } : chat.sampler,
               signal,
               (id) => {
-                const text = decoder.decode(tokenizer.decode(id), { stream: true })
-                if (text) write(parser.add(text))
+                const marker = tokenizer.muse ? tokenizer.museControl(id) : tokenizer.nanoControl(id)
+                if (marker && (parser instanceof NanoReplyParser || parser instanceof MuseReplyParser)) {
+                  const tail = decoder.decode()
+                  if (tail) write(parser.add(tail))
+                  write(parser.control(marker))
+                } else {
+                  const text = decoder.decode(tokenizer.decode(id), { stream: true })
+                  if (text) write(parser.add(text))
+                }
                 if (parser.stopped) abort.abort()
               },
               pictures?.file
@@ -124,7 +202,7 @@ export async function exposeAtomicEngine(
             if (res.destroyed || shutdown.signal.aborted) return
             const tail = decoder.decode()
             if (tail) write(parser.add(tail))
-            write(parser.flush())
+            write(parser.flush(result.reason === 'stop'))
             const usage = {
               prompt_tokens: ids.length,
               completion_tokens: result.count,

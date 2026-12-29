@@ -297,6 +297,7 @@ export const CANONICAL_VALUE_TYPES: Record<LocalProviderId, Readonly<Record<stri
     context_length: 'number',
     timeout: 'number',
     mtp: 'boolean',
+    download_dflash2: 'boolean',
     ssd_cache: 'string',
     ssd_policy: 'string',
     ssd_preload: 'string',

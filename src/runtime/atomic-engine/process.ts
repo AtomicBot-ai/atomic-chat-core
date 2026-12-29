@@ -7,6 +7,14 @@ import { nativeLibraryEnv } from '../shared/index.js'
 import type { SamplingRequest } from '../shared/index.js'
 
 import type { MayaWorker } from './maya-image.js'
+export interface AtomicSampling extends SamplingRequest {
+  minP?: number
+  penaltyRepeat?: number
+  penaltyFreq?: number
+  penaltyPresent?: number
+  penaltyLastN?: number
+}
+
 interface Generation {
   count: number
   prompt: number
@@ -172,7 +180,7 @@ export class AtomicProcess {
   generate(
     ids: number[],
     max: number,
-    sampler: SamplingRequest,
+    sampler: AtomicSampling,
     signal: AbortSignal,
     token: (id: number) => void,
     pictureFile?: string
@@ -184,6 +192,11 @@ export class AtomicProcess {
       temperature: sampler.temperature,
       top_p: sampler.topP,
       top_k: sampler.topK,
+      min_p: sampler.minP,
+      penalty_repeat: sampler.penaltyRepeat,
+      penalty_freq: sampler.penaltyFreq,
+      penalty_present: sampler.penaltyPresent,
+      penalty_last_n: sampler.penaltyLastN,
       seed: sampler.seed,
     })
       .filter(([, v]) => v !== undefined)
