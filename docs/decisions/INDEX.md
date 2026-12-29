@@ -11,6 +11,13 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2026-12-29** — [Verify upstream DFlash siblings on model switches](2026-12-29-upstream-dflash-local-files.md)
+- **2026-12-29** — [Select the upstream DFlash2 mode for Muse](2026-12-29-muse-llamacpp-dflash2.md)
+- **2026-12-29** — [Adapt Muse function calls to OpenAI chat](2026-12-29-muse-tools.md)
+- **2026-12-29** — [Gate Nano function calls on the installed quant](2026-12-29-nano-tools.md)
+
+- **2026-12-29** — [Verify Muse and Nano files before atomic-engine Auto launch](2026-12-29-atomic-engine-auto.md)
+
 - **2026-12-24** — [Check source provenance and preserve engine contracts](2026-12-24-review-source-provenance.md)
 
 - **2026-12-22** — [Use the Nano worker’s active context length](2026-12-22-nano-context.md)

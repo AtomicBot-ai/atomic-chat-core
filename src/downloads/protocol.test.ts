@@ -127,6 +127,17 @@ describe('validateContentRange', () => {
 })
 
 describe('proxy rules', () => {
+  it('rejects malformed no_proxy before a wildcard can bypass the proxy', () => {
+    for (const input of ['*.internal', ['*', null], { host: '*' }]) {
+      const no_proxy = input as unknown as string[]
+      expect(validateProxyConfig({ url: 'http://p', no_proxy })).toMatch(/no_proxy/)
+      expect(shouldBypassProxy('https://huggingface.co/model', no_proxy)).toBe(false)
+    }
+    expect(validateProxyConfig({ url: 'http://p', no_proxy: null })).toBeUndefined()
+    expect(shouldBypassProxy('https://huggingface.co/model', ['*.internal'])).toBe(false)
+    expect(shouldBypassProxy('https://cdn.internal/model', ['*.internal'])).toBe(true)
+  })
+
   it('validates proxy configs like the Rust side', () => {
     expect(validateProxyConfig({ url: 'http://p:8080' })).toBeUndefined()
     expect(

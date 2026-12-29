@@ -4,6 +4,12 @@ import { checkSpecTypeSupport, DFLASH_SPEC_TYPE, probeOutputTail, runHelp } from
 const node = (script: string) => ({ exe: process.execPath, args: ['-e', script] })
 
 describe('checkSpecTypeSupport', () => {
+  it('distinguishes draft-dflash from draft-dflash2', async () => {
+    const spawn = () => spawnHelp(node('console.log("--spec-type none,draft-dflash2,draft-mtp")'))
+    expect(await checkSpecTypeSupport('/x', 'draft-dflash2', {}, undefined, { spawn })).toBe(true)
+    expect(await checkSpecTypeSupport('/x', DFLASH_SPEC_TYPE, {}, undefined, { spawn })).toBe(false)
+  })
+
   it('finds the spec type in stdout or stderr of `-h`', async () => {
     const yes = node('console.log("usage: ... --spec-type {draft-dflash,draft-mtp}")')
     const spawn = () => spawnHelp(yes)

@@ -1,10 +1,11 @@
 import { mayaLaunchOptions, parseMayaSettings } from '../settings/index.js'
 import { stat } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { freemem } from 'node:os'
 import { contextLengthExceededError } from '../server/public/index.js'
 import { AtomicCoreError } from '../contracts/index.js'
-import { sha256File } from '../downloads/index.js'
+import { sha256File, type Downloader } from '../downloads/index.js'
+import { prepareAtomicAuto } from './atomic-auto.js'
 import type { DataLayout } from '../config/index.js'
 import {
   atomicDevice,
@@ -29,6 +30,7 @@ import {
 } from '../runtime/atomic-engine/index.js'
 
 interface Options {
+  downloader?: Pick<Downloader, 'download' | 'cancel'>
   native?: (...args: ConstructorParameters<typeof AtomicProcess>) => AtomicProcess
   layout: DataLayout
   build(): Promise<Build | undefined>
@@ -52,6 +54,20 @@ function quantFor(v: AtomicVariant, entry: ModelEntry) {
   // Different expert quantizations can share a tokenizer-only first shard.
   const exact = v.quants.find((q) => q.model_id === entry.id)
   if (exact) return exact
+  // The discovery feed sanitized dots and HF imports kept Nano's parent
+  // directory. Resolve only the qualified aliases, retaining the registry id
+  // and the ordered weight verification in describe().
+  if (/^AtomicChat\/Muse-Glimmer-1_5-30B-(?:IQ4_XS|GSQ-RCO-7460M-IQ2_XXS_XS)$/.test(entry.id)) {
+    const canonical = entry.id.replace('1_5', '1.5')
+    const muse = v.quants.find((q) => q.runtime === 'muse-glimmer' && q.model_id === canonical)
+    if (muse) return muse
+  }
+  const nano = /^AtomicChat\/(NemoChonk-Nano-95B-A7B-Preview-(?:IQ2_M|Q4_K_M|MXFP4_MOE))\/\1$/.exec(entry.id)
+  if (nano) {
+    const canonical = 'AtomicChat/' + nano[1]
+    const match = v.quants.find((q) => q.runtime === 'nemochonk' && q.model_id === canonical)
+    if (match) return match
+  }
   const byName = entry.id.includes('/') ? [] : v.quants.filter((q) => q.model_id.endsWith('/' + entry.id))
   if (byName.length === 1) return byName[0]
   if (!entry.yml.model_sha256) return
@@ -65,10 +81,19 @@ function contextPlan(
   quant: AtomicVariant['quants'][number],
   mtp: boolean
 ) {
-  if (quant.runtime === 'nemochonk') {
-    // Show the model window until READY reports the actual CUDA allocation.
+  if (quant.runtime === 'nemochonk' || quant.runtime === 'muse-glimmer') {
+    // Nano negotiates at READY. Muse allocates the requested window at launch.
+    // Reserve the Agent default for the 48 GB unified and 24 GB GPU tiers.
+    // Drivers can report slightly less than the nominal capacity in GiB.
     const ctx = quant.context_length
-    return { recommendedCtx: ctx, maxCtx: ctx, trainedCtx: ctx, basis: 'gpu' as const }
+    const smallMuse =
+      quant.runtime === 'muse-glimmer' && !(device.memoryBytes >= (device.unified ? 48e9 : 24e9))
+    return {
+      recommendedCtx: smallMuse ? Math.min(4096, ctx) : ctx,
+      maxCtx: ctx,
+      trainedCtx: ctx,
+      basis: device.unified ? ('unified' as const) : ('gpu' as const),
+    }
   }
   if (quant.runtime === 'maya-ds4') {
     // Most experts and Engram are file-backed. The worker validates larger explicit windows.
@@ -181,8 +206,8 @@ export function wireAtomicEngine(o: Options) {
     }
     const recorded = entry.yml.model_sha256?.toLowerCase()
     const layouts = weightSets(q).filter((set) => !recorded || set[0]?.sha256 === recorded)
-    // Nano can be imported from a local GGUF, outside the verified downloader.
-    const verify = q.alternativeWeights || q.runtime === 'nemochonk'
+    // Auto presets depend on the exact weights, including for imported files.
+    const verify = q.alternativeWeights || q.runtime === 'nemochonk' || q.runtime === 'muse-glimmer'
     const weights = await matchFiles(layouts, shards, verify ? signal : undefined)
     if (!weights) return
     return {
@@ -252,7 +277,7 @@ export function wireAtomicEngine(o: Options) {
       const device = atomicDevice(v, await o.facts())
       if (!device) return incompatible('The installed Atomic Engine build does not support this device.')
       const settings = { ...o.settings(), ...opts.overrides }
-      for (const key of ['dspark', 'vision'])
+      for (const key of ['dspark', 'vision', 'download_dflash2'])
         if (settings[key] !== undefined && typeof settings[key] !== 'boolean')
           throw new AtomicCoreError('INVALID_ARGUMENT', 'Expected a boolean for ' + key + '.')
       const requested = parseMayaSettings(opts.overrides ?? {}, true)
@@ -263,15 +288,19 @@ export function wireAtomicEngine(o: Options) {
       signal.throwIfAborted()
       if (!model) return incompatible('The GGUF files do not match a supported Atomic Engine quantization.')
       const nano = model.runtime === 'nemochonk'
+      const muse = model.runtime === 'muse-glimmer'
       const configured = Number(settings.context_length ?? 0)
       // Legacy Nano builds accept only exact windows up to 32K.
-      const negotiate = nano && configured === 0 && model.contextLength > 32768
+      const negotiate =
+        nano &&
+        configured === 0 &&
+        (build.atomicRelease?.adapter_version === 5 || model.contextLength > 32768)
       const context =
         configured === 0 ? (negotiate ? model.contextLength : model.contextPlan.recommendedCtx) : configured
       const timeout = Number(opts.timeoutSecs ?? settings.timeout ?? 300)
       if (
         !Number.isSafeInteger(context) ||
-        context < (nano ? 2 : 1) ||
+        context < (nano || muse ? 2 : 1) ||
         context > model.contextLength ||
         !Number.isSafeInteger(timeout) ||
         timeout < 1 ||
@@ -336,34 +365,49 @@ export function wireAtomicEngine(o: Options) {
       } else {
         if (Object.keys(requested).length)
           throw new AtomicCoreError('INVALID_ARGUMENT', 'Maya tuning requires a DeepSeek model.')
-        if (nano) {
-          args = [
-            '--serve',
-            '--model',
-            model.path,
-            '--auto',
-            negotiate ? '--context-cap' : '--max-context',
-            String(context),
-          ]
-          // Mirror the worker's search, retaining its memory-based decision for a trusted file.
-          const pin = quantFor(v, entry)?.dflash2
-          const dir = dirname(model.path)
-          const roots = basename(model.path).includes('-of-') ? [dir, dirname(dir)] : [dir]
-          for (const root of roots) {
-            const draft = join(root, 'dflash2', 'model.safetensors')
-            const present = await stat(draft).then(
-              () => true,
-              (err: NodeJS.ErrnoException) => err.code !== 'ENOENT'
-            )
-            if (!present) continue
-            const trusted = pin && (await matchFiles([[pin]], [draft], signal).catch(() => undefined))
-            signal.throwIfAborted()
-            if (!trusted) {
-              o.log?.('warn', 'Ignoring unverified Nano DFlash2 weights.')
-              args.push('--no-draft')
-              break
-            }
+        if (nano || muse) {
+          const auto = await prepareAtomicAuto({
+            layout: o.layout,
+            device,
+            entry,
+            modelPath: model.path,
+            variant: v,
+            quant: quantFor(v, entry)!,
+            buildDir: build.dir,
+            signal,
+            ...(opts.proxy ? { proxy: opts.proxy } : {}),
+            ...(settings.download_dflash2 !== false && o.downloader ? { downloader: o.downloader } : {}),
+            matches: async (path, pin) => !!(await matchFiles([[pin]], [path], signal)),
+            warn: (message) => o.log?.('warn', message),
+          })
+          if (muse) {
+            // The worker otherwise lets inherited paths override its verified selectors.
+            launchEnv = { ...o.env }
+            for (const key of Object.keys(launchEnv))
+              if (/^STRATA_MUSE_(TREE_WEIGHTS|DRAFT_IDS|REPEAT_NET)$/i.test(key)) delete launchEnv[key]
           }
+          args = muse
+            ? [
+                '--serve',
+                '--auto',
+                '--model',
+                auto.path,
+                '--max-context',
+                String(context),
+                '--eos-ids',
+                '200008,200001',
+                '--muse-assets',
+                auto.assets!,
+              ]
+            : [
+                '--serve',
+                '--model',
+                auto.path,
+                '--auto',
+                negotiate ? '--context-cap' : '--max-context',
+                String(context),
+              ]
+          if (auto.disableDraft) args.push('--no-draft')
         } else {
           const drafting = settings.mtp !== false && model.capabilities.mtp
           const draftArgs = drafting ? v.mtp_args : (v.mtp_off_args ?? [])
@@ -392,7 +436,7 @@ export function wireAtomicEngine(o: Options) {
         device.ordinal,
         ...(worker ? ([worker] as const) : ([] as const))
       )
-      const tokenizer = await QwenTokenizer.load(model.path, !!maya, nano)
+      const tokenizer = await QwenTokenizer.load(model.path, !!maya, nano, muse)
       return {
         build: build.dir,
         gpuId: device.id,

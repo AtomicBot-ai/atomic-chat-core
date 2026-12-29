@@ -11,6 +11,13 @@
  * machine. Does NOT spawn; `nextRetry()` encodes the two post-failure retries.
  */
 
+import { join } from 'node:path'
+import {
+  dflashFilenames,
+  dflashSpecType,
+  listDflashDrafts,
+  type DflashDraft,
+} from '../../speculative/dflash-registry.js'
 import { AtomicCoreError } from '../../contracts/index.js'
 import type { ContextPlan, DeviceInfo, LlamacppConfig, LocalProviderId } from '../../contracts/index.js'
 import type { ModelYmlDocument } from '../../models/index.js'
@@ -126,7 +133,14 @@ export interface LoadPlanDeps {
   selectedLoraPath?: (modelId: string) => Promise<string | undefined>
   selectedDsparkPath?: (modelId: string) => Promise<string | undefined>
   backendSupportsDsparkSpec?: (exePath: string, env: Record<string, string>) => Promise<boolean>
-  backendSupportsDflashSpec: (exePath: string, env: Record<string, string>) => Promise<boolean>
+  backendSupportsDflashSpec: (
+    exePath: string,
+    env: Record<string, string>,
+    specType: 'draft-dflash' | 'draft-dflash2'
+  ) => Promise<boolean>
+  signal?: AbortSignal | undefined
+  installedModelDir?: (id: string) => Promise<string>
+  verifyDflashDraft?: (path: string, expected: { size: number; sha256: string }) => Promise<void>
   resolveLlama3TemplateOverride: (modelId: string, embedded: string | undefined) => string | undefined
   strictSystemGuardSignature?: string
   apiSecret?: string
@@ -220,6 +234,51 @@ export function llamaGpuFootprint(
 export function withPort(plan: LoadPlan, port: number, apiSecret?: string): LoadPlan {
   const apiKey = generateApiKey(plan.modelId, port, apiSecret)
   return { ...plan, port, apiKey, env: { ...plan.env, LLAMA_API_KEY: apiKey } }
+}
+
+// Short names were shared by successive releases. Size selects the candidate
+// pin in that case, and the hash still has to match the selected release.
+async function verifyDflashFile(deps: LoadPlanDeps, draft: DflashDraft, path: string, name: string) {
+  if (!deps.verifyDflashDraft) throw new Error('DFlash draft verification unavailable.')
+  const prior = draft.previous
+  const usePrior =
+    prior &&
+    (name === prior.filename || (name !== draft.draftFilename && (await deps.fileSize(path)) === prior.size))
+  await deps.verifyDflashDraft(
+    path,
+    usePrior
+      ? { size: prior.size, sha256: prior.sha256 }
+      : { size: draft.draftSize, sha256: draft.draftSha256 }
+  )
+}
+
+/** Search the registration directory, even when model_path points outside the library. */
+async function localDflashDraft(input: LoadPlanInput, deps: LoadPlanDeps, warn: (s: string) => void) {
+  if (
+    input.provider !== 'llamacpp-upstream' ||
+    input.modelPath ||
+    input.isEmbedding ||
+    !deps.installedModelDir ||
+    !deps.verifyDflashDraft
+  )
+    return ''
+  const dir = await deps.installedModelDir(input.modelId)
+  const drafts = listDflashDrafts(input.modelId)
+  drafts.sort((a, b) => Number(b.quant === 'Q8_0') - Number(a.quant === 'Q8_0'))
+  for (const draft of drafts) {
+    for (const name of dflashFilenames(input.modelId, draft)) {
+      const path = join(dir, name)
+      if (!(await deps.exists(path))) continue
+      try {
+        await verifyDflashFile(deps, draft, path, name)
+        return path
+      } catch (e) {
+        deps.signal?.throwIfAborted()
+        warn('Skipping unverified local DFlash draft ' + name + ': ' + formatLoadError(e))
+      }
+    }
+  }
+  return ''
 }
 
 export async function planLlamaLoad(input: LoadPlanInput, deps: LoadPlanDeps): Promise<LoadPlan> {
@@ -453,25 +512,40 @@ export async function planLlamaLoad(input: LoadPlanInput, deps: LoadPlanDeps): P
   }
 
   // 14. DFlash binary probe
-  cfg.dflash_spec_supported = cfg.dflash ? await deps.backendSupportsDflashSpec(exePath, env) : false
+  const spec = dflashSpecType(modelId)
+  cfg.dflash_spec_supported = cfg.dflash ? await deps.backendSupportsDflashSpec(exePath, env, spec) : false
   if (cfg.dflash && !cfg.dflash_spec_supported) {
     warn(
-      `DFlash is enabled but this Llama.cpp backend does not support draft-dflash; loading "${modelId}" without DFlash.`
+      `DFlash is enabled but this Llama.cpp backend does not support ${spec}; loading "${modelId}" without DFlash.`
     )
     cfg.dflash = false
   }
 
-  // 15. DFlash draft
-  let dflashDraftRel = modelConfig.dflash_draft_path
-  if (cfg.dflash && !dflashDraftRel && deps.checkDflashSupport(modelId)) {
-    try {
-      await deps.ensureDflashDraft(modelId)
-      dflashDraftRel = (await deps.readModelYml(modelId)).dflash_draft_path
-    } catch (e) {
-      warn(`Failed to ensure DFlash draft for ${modelId}; loading without DFlash: ${formatLoadError(e)}`)
+  // 15. Respect the user's saved selection. After switching models with
+  // DFlash enabled, also check known siblings before requesting a download.
+  let saved = modelConfig.dflash_draft_path
+  cfg.dflash_draft_path = ''
+  if (cfg.dflash && !saved && deps.checkDflashSupport(modelId)) {
+    cfg.dflash_draft_path = await localDflashDraft(input, deps, warn)
+    if (!cfg.dflash_draft_path) {
+      try {
+        await deps.ensureDflashDraft(modelId)
+        saved = (await deps.readModelYml(modelId)).dflash_draft_path
+      } catch (e) {
+        warn('Failed to ensure DFlash draft for ' + modelId + ': ' + formatLoadError(e))
+      }
     }
   }
-  cfg.dflash_draft_path = cfg.dflash && dflashDraftRel ? deps.joinData(dflashDraftRel) : ''
+  if (cfg.dflash && saved) {
+    cfg.dflash_draft_path = deps.joinData(saved)
+    const filename = cfg.dflash_draft_path.split(/[\\/]/).pop()
+    const draft = listDflashDrafts(modelId).find(
+      (d) => filename && dflashFilenames(modelId, d).includes(filename)
+    )
+    if (draft && filename) {
+      await verifyDflashFile(deps, draft, cfg.dflash_draft_path, filename)
+    } else if (spec === 'draft-dflash2') throw new Error('Unrecognized Muse DFlash2 draft.')
+  }
   if (cfg.dflash && cfg.dflash_draft_path.length === 0) {
     warn(`DFlash is enabled but model "${modelId}" has no resolvable draft; loading without DFlash.`)
     cfg.dflash = false

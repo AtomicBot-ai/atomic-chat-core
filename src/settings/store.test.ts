@@ -61,6 +61,62 @@ class FakeFs implements SettingsFs {
 
 const NOW = Date.UTC(2026, 8, 15, 12, 0, 0)
 
+it('enables atomic-engine DFlash2 downloads by default and preserves an explicit opt-out', async () => {
+  const { store } = await openFresh()
+  expect(store.get('atomic-engine').download_dflash2).toBe(true)
+  await store.update('atomic-engine', { download_dflash2: false })
+  expect(store.get('atomic-engine').download_dflash2).toBe(false)
+})
+
+it.each(['update', 'importProvider'] as const)(
+  'validates DFlash2 after canonicalization on %s',
+  async (write) => {
+    const { store, fs } = await openFresh()
+    const revision = store.revision
+    for (const value of ['off', null, 2]) {
+      await expect(store[write]('atomic-engine', { download_dflash2: value })).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT',
+      })
+    }
+    expect(store.revision).toBe(revision)
+    expect(store.get('atomic-engine').download_dflash2).toBe(true)
+    await store[write]('atomic-engine', { download_dflash2: 'false' })
+    const { store: reopened } = await openFresh(fs)
+    expect(reopened.get('atomic-engine').download_dflash2).toBe(false)
+  }
+)
+
+it('merges a DFlash2 opt-out before the first model load after upgrading the desktop', async () => {
+  const { store, fs } = await openFresh()
+  const old = { context_length: 4096, mtp: true }
+  await store.importProvider('atomic-engine', old)
+  const updated = await store.importProvider('atomic-engine', { ...old, download_dflash2: false })
+  expect(updated.status).toBe('merged')
+  expect(updated.applied).toEqual(['download_dflash2'])
+  const { store: reopened } = await openFresh(fs)
+  expect(reopened.get('atomic-engine').download_dflash2).toBe(false)
+})
+
+it('keeps a newer DFlash2 opt-out when the desktop reimports its acknowledged mirror', async () => {
+  const { store, fs } = await openFresh()
+  const provider = 'atomic-engine'
+  const original = { download_dflash2: false, context_length: 4096 }
+  const imported = await store.importProvider(provider, original)
+  const enabled = await store.update(provider, { download_dflash2: true })
+  await expect(store.acknowledge(provider, imported.revision)).rejects.toMatchObject({
+    code: 'INVALID_ARGUMENT',
+  })
+  expect(store.migration(provider)?.baseline).toEqual(original)
+  await store.acknowledge(provider, enabled.revision)
+  const mirror = { ...original, download_dflash2: true }
+  expect(store.migration(provider)?.baseline).toEqual(mirror)
+  await store.update(provider, { download_dflash2: false })
+
+  const { store: reopened } = await openFresh(fs)
+  expect(await reopened.importProvider(provider, mirror)).toMatchObject({ status: 'unchanged', applied: [] })
+  expect(reopened.get(provider).download_dflash2).toBe(false)
+})
+
 it('validates Maya tuning on import and update and allows clearing it', async () => {
   const { store } = await openFresh()
   await expect(store.update('atomic-engine', { ssd_policy: 'invalid' })).rejects.toMatchObject({

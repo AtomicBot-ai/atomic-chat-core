@@ -10,7 +10,8 @@ import type { FailureObserver, FailureDiagnostic } from '../contracts/index.js'
  * - 5 retries per stall, counter reset after every 1 MiB of fresh progress
  * - combined progress `{transferred,total}` after resume, every 10 MiB per file, per file end, task end
  * - verification (size, sha256) after all files; on failure the file and its directory (non-recursive)
- *   are removed and the task fails; cancel keeps every partial and finished file
+ *   are removed and the task fails. Optional draft files stay for safe quarantine on the next load.
+ *   Cancellation keeps every partial and finished file.
  * - preflight: Windows path limit, free space with 512 MiB headroom (skipped when unknown)
  * - every fs error is rendered `Error: [disk_*] …`
  *
@@ -19,7 +20,20 @@ import type { FailureObserver, FailureDiagnostic } from '../contracts/index.js'
  */
 
 import { createWriteStream } from 'node:fs'
-import { mkdir, readFile, realpath, rename, rm, rmdir, stat, statfs, writeFile } from 'node:fs/promises'
+import {
+  link,
+  lstat,
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  statfs,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { CoreEvents, DiskErrorTag, DownloadProgress, DownloadStage } from '../contracts/index.js'
 import {
@@ -64,6 +78,24 @@ export interface DownloadItem {
 export interface DownloadOptions {
   headers?: Record<string, string>
   resume?: boolean
+  /** Optional pinned files on the load path. No backoff, reconnect or replacement of an existing file. */
+  opportunistic?: { connectTimeoutMs: number; idleTimeoutMs: number }
+}
+
+// Bound only a network wait. Neither disk writes nor validation consume a transfer deadline.
+async function networkWait<T>(work: Promise<T>, ms: number, cancel: () => void): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('Download network wait timed out.'))
+      cancel()
+    }, ms)
+  })
+  try {
+    return await Promise.race([work, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export const DOWNLOAD_CANCELLED = 'Download cancelled'
@@ -114,7 +146,7 @@ interface OpenWriteStream {
  */
 async function openWriteStream(
   path: string,
-  flags: 'a' | 'w',
+  flags: 'a' | 'w' | 'wx',
   disk: (e: unknown) => Error
 ): Promise<OpenWriteStream> {
   const writer = createWriteStream(path, { flags })
@@ -327,6 +359,8 @@ export class Downloader {
     const reportStage: StageReport = (kind, attempt) =>
       this.deps.emit('download:stage', { taskId, stage: downloadStage(kind, attempt) })
     for (const item of items) {
+      if (options.opportunistic && !(item.size && item.size > 0 && item.sha256))
+        throw preflightFailure('An optional download requires a size and SHA-256.', 'invalid_request')
       if (item.proxy) {
         const problem = validateProxyConfig(item.proxy)
         if (problem) throw preflightFailure(`Error: ${problem}`, 'invalid_request')
@@ -387,6 +421,7 @@ export class Downloader {
         this.downloadOne(item, savePaths[i] as string, `${taskId}-${i}`, sizes.get(item.url) ?? 0, {
           headers,
           resume,
+          opportunistic: options.opportunistic,
           signal: batchSignal,
           progress,
           emitProgress,
@@ -421,6 +456,9 @@ export class Downloader {
     for (let i = 0; i < verifications.length; i++) {
       const v = verifications[i]
       if (v && v.status === 'rejected') {
+        // The published path may have been replaced while hashing. Only the draft owner
+        // can recheck its identity and quarantine an invalid, unshared entry on reuse.
+        if (options.opportunistic) throw v.reason
         const savePath = results[i] as string
         log('warn', `Validation failed (${(v.reason as Error).message}); removing ${savePath}`)
         await rm(savePath, { force: true }).catch(() => {})
@@ -493,15 +531,21 @@ export class Downloader {
       throw new DownloadRequestError('retryable', (e as Error).message, { cause: e })
     }
     if (startBytes > 0) {
-      if (res.status === 206) {
-        validateContentRange(res.headers.get('content-range'), startBytes, expectedSize)
-        return res
+      try {
+        if (res.status === 206) {
+          validateContentRange(res.headers.get('content-range'), startBytes, expectedSize)
+          return res
+        }
+        const body =
+          res.status === 200 || res.status === 416 || (res.status >= 500 && res.status < 600)
+            ? ''
+            : await res.text().catch(() => '')
+        throw classifyResumeStatus(res.status, body)
+      } catch (error) {
+        // A rejected Range can still carry the entire file. Release its socket before retrying.
+        if (!res.bodyUsed) await res.body?.cancel().catch(() => {})
+        throw error
       }
-      const body =
-        res.status === 200 || res.status === 416 || (res.status >= 500 && res.status < 600)
-          ? ''
-          : await res.text().catch(() => '')
-      throw classifyResumeStatus(res.status, body)
     }
     if (!res.ok) throw classifyDownloadStatus(res.status, await res.text().catch(() => ''))
     return res
@@ -545,13 +589,14 @@ export class Downloader {
     ctx: {
       headers: Record<string, string>
       resume: boolean
+      opportunistic: DownloadOptions['opportunistic']
       signal: AbortSignal
       progress: Map<string, number>
       emitProgress: () => void
       reportStage: StageReport
     }
   ): Promise<string> {
-    const { signal, headers, progress, emitProgress, reportStage } = ctx
+    const { signal, headers, progress, emitProgress, reportStage, opportunistic } = ctx
     const disk = diskFailure
     const fetchImpl = this.deps.fetchFor(item, this.deps.fetch)
     if (item.proxy && shouldBypassProxy(item.url, item.proxy.no_proxy ?? []))
@@ -573,11 +618,48 @@ export class Downloader {
         (u) => u === item.url,
         () => false
       ))
-    await writeFile(urlPath, item.url).catch((e) => {
-      throw disk(e)
-    })
+    const partial = opportunistic && shouldResume ? await lstat(tmpPath, { bigint: true }) : undefined
+    if (partial && (!partial.isFile() || partial.nlink !== 1n)) throw new Error('Unsafe download partial.')
+    if (opportunistic) {
+      // A previous request may have written the marker but received no body. Reuse a
+      // matching marker even without a partial. Never truncate one on a retry.
+      try {
+        await writeFile(urlPath, item.url, { flag: 'wx' })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw disk(error)
+        const marker = await lstat(urlPath, { bigint: true })
+        if (
+          !marker.isFile() ||
+          marker.nlink !== 1n ||
+          marker.size !== BigInt(Buffer.byteLength(item.url)) ||
+          (await readFile(urlPath, 'utf8')) !== item.url
+        )
+          throw new Error('Unsafe download marker.')
+      }
+    } else {
+      await writeFile(urlPath, item.url).catch((e) => {
+        throw disk(e)
+      })
+    }
 
     const expectedSize = expectedDownloadSize(item.size, fileSize)
+    const request = (offset: number) => {
+      if (!opportunistic)
+        return this.requestWithRetry(fetchImpl, item, headers, offset, expectedSize, signal, reportStage)
+      const connection = new AbortController()
+      const combined = AbortSignal.any([signal, connection.signal])
+      return networkWait(
+        this.request(fetchImpl, item, headers, offset, expectedSize, combined),
+        opportunistic.connectTimeoutMs,
+        () => connection.abort()
+      )
+    }
+    const publish = async () => {
+      if (!opportunistic) return rename(tmpPath, savePath)
+      // A file may have appeared since the caller inspected the cache. Never clobber it.
+      await link(tmpPath, savePath)
+      await unlink(tmpPath)
+    }
     let res: Response
     let totalTransferred = 0
 
@@ -589,10 +671,10 @@ export class Downloader {
       ).size
       if (expectedSize > 0 && downloaded === expectedSize) {
         progress.set(fileId, downloaded)
-        await rename(tmpPath, savePath).catch((e) => {
+        await publish().catch((e) => {
           throw disk(e)
         })
-        await rm(urlPath, { force: true }).catch(() => {})
+        if (!opportunistic) await rm(urlPath, { force: true }).catch(() => {})
         this.deps.log('info', `Completed download was already present for '${item.url}'`)
         return savePath
       }
@@ -602,26 +684,10 @@ export class Downloader {
           `Partial file for '${item.url}' is larger than expected (${downloaded} > ${expectedSize}); restarting`
         )
         shouldResume = false
-        res = await this.requestWithRetry(
-          fetchImpl,
-          item,
-          headers,
-          0,
-          expectedSize,
-          signal,
-          reportStage
-        ).catch(rethrowAsString)
+        res = await request(0).catch(rethrowAsString)
       } else {
         try {
-          res = await this.requestWithRetry(
-            fetchImpl,
-            item,
-            headers,
-            downloaded,
-            expectedSize,
-            signal,
-            reportStage
-          )
+          res = await request(downloaded)
           totalTransferred = downloaded
           progress.set(fileId, downloaded)
           emitProgress()
@@ -629,29 +695,36 @@ export class Downloader {
           if (e instanceof DownloadRequestError && e.kind === 'restart') {
             this.deps.log('warn', `Resume is unavailable for '${item.url}': ${e.message}`)
             shouldResume = false
-            res = await this.requestWithRetry(
-              fetchImpl,
-              item,
-              headers,
-              0,
-              expectedSize,
-              signal,
-              reportStage
-            ).catch(rethrowAsString)
+            res = await request(0).catch(rethrowAsString)
           } else throw rethrowAsString(e)
         }
       }
     } else {
-      res = await this.requestWithRetry(fetchImpl, item, headers, 0, expectedSize, signal, reportStage).catch(
-        rethrowAsString
-      )
+      res = await request(0).catch(rethrowAsString)
     }
 
     if (signal.aborted) {
       await res.body?.cancel().catch(() => {})
       throw new Error(DOWNLOAD_CANCELLED)
     }
-    let writer = await openWriteStream(tmpPath, shouldResume ? 'a' : 'w', disk).catch(async (e) => {
+    // Optional downloads wait for headers before opening the partial. A new file may have
+    // appeared or a previously checked resume file may have been replaced in the meantime.
+    const openPartial = async () => {
+      if (opportunistic && !partial) return openWriteStream(tmpPath, 'wx', disk)
+      if (partial) {
+        const current = await lstat(tmpPath, { bigint: true })
+        if (
+          !current.isFile() ||
+          current.nlink !== 1n ||
+          current.dev !== partial.dev ||
+          current.ino !== partial.ino ||
+          current.ctimeNs !== partial.ctimeNs
+        )
+          throw new Error('Download partial changed during the request.')
+      }
+      return openWriteStream(tmpPath, shouldResume ? 'a' : 'w', disk)
+    }
+    let writer = await openPartial().catch(async (e) => {
       await res.body?.cancel().catch(() => {})
       throw e
     })
@@ -671,7 +744,9 @@ export class Downloader {
         // The caught object itself, so the report keeps the code that classifies the failure.
         let streamCause: unknown
         try {
-          const { done, value } = await reader.read()
+          const { done, value } = opportunistic
+            ? await networkWait(reader.read(), opportunistic.idleTimeoutMs, stopReading)
+            : await reader.read()
           if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
           if (done) {
             if (expectedSize > 0 && totalTransferred < expectedSize) {
@@ -701,6 +776,7 @@ export class Downloader {
           streamError = (e as Error).message
         }
         if (streamError === undefined) continue
+        if (opportunistic) throw new Error(streamError, { cause: streamCause })
 
         await writer.close().catch((e) => {
           throw new Error(
@@ -813,12 +889,15 @@ export class Downloader {
     progress.set(fileId, totalTransferred)
     emitProgress()
     if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
-    await rename(tmpPath, savePath).catch((e) => {
+    await publish().catch((e) => {
       throw disk(e)
     })
-    await rm(urlPath, { force: true }).catch((e) => {
-      throw disk(e)
-    })
+    // The marker can change ownership during a transfer. The draft cache already
+    // checks it on reuse, so leave it intact on both optional publication paths.
+    if (!opportunistic)
+      await rm(urlPath, { force: true }).catch((e) => {
+        throw disk(e)
+      })
     this.deps.log('info', `Finished downloading: ${item.url}`)
     return savePath
   }

@@ -234,6 +234,149 @@ describe('planLlamaLoad', () => {
     expect(both.config.dflash_draft_path).toBe('/data/drafts/dflash.gguf')
   })
 
+  it('discovers a verified DFlash sibling on a model switch before requesting a download', async () => {
+    const modelId = 'AtomicChat/Qwen3.5-9B-Q4_K_M'
+    const verifyDflashDraft = vi.fn(async () => {})
+    const ensureDflashDraft = vi.fn(async () => {})
+    const file = 'Qwen3.5-9B-DFlash.Q8_0.gguf'
+    const plan = await planLlamaLoad(
+      { ...input({ dflash: true }), modelId },
+      deps({
+        checkDflashSupport: () => true,
+        backendSupportsDflashSpec: async (_, __, spec) => spec === 'draft-dflash',
+        installedModelDir: async () => '/data/registered',
+        exists: async (path) => path.endsWith(file) || path.endsWith('dflash-draft.gguf'),
+        verifyDflashDraft,
+        ensureDflashDraft,
+      })
+    )
+    expect(ensureDflashDraft).not.toHaveBeenCalled()
+    expect(plan.config.dflash_draft_path).toMatch(/registered[/\\]Qwen3.5-9B-DFlash.Q8_0.gguf$/)
+    expect(verifyDflashDraft).toHaveBeenCalledWith(plan.config.dflash_draft_path, {
+      size: 1383768224,
+      sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    })
+  })
+
+  it('skips a corrupted DFlash sibling and checks a legacy local quant', async () => {
+    const verifyDflashDraft = vi.fn(async (path: string) => {
+      if (!path.endsWith('dflash-draft.gguf')) throw new Error('Bad hash')
+    })
+    const plan = await planLlamaLoad(
+      { ...input({ dflash: true }), modelId: 'Qwen3.5-9B' },
+      deps({
+        checkDflashSupport: () => true,
+        backendSupportsDflashSpec: async () => true,
+        installedModelDir: async () => '/data/registered',
+        exists: async (path) =>
+          path.endsWith('Qwen3.5-9B-DFlash.Q8_0.gguf') || path.endsWith('dflash-draft.gguf'),
+        verifyDflashDraft,
+      })
+    )
+    expect(verifyDflashDraft).toHaveBeenCalledTimes(2)
+    expect(plan.config.dflash_draft_path).toMatch(/dflash-draft.gguf$/)
+  })
+
+  it.each([
+    [
+      'Qwen3.5-9B',
+      'dflash-draft-q8_0.gguf',
+      1383768256,
+      'e46abf5f10fb076050b4d42ea96726c656699e21a87c1c8bb3e59a2cc7e0f7ae',
+    ],
+    [
+      'Qwen3.6-27B',
+      'Qwen3.6-27B-DFlash-Q8_0.gguf',
+      1849481536,
+      'c37b84724fa58cc5c6b545d8b96f8617a8c3bd7f018bf608feef4d3460e0575e',
+    ],
+  ] as const)(
+    'checks the previous DFlash conversion for %s against its own pin',
+    async (modelId, file, size, sha256) => {
+      const verifyDflashDraft = vi.fn(async () => {})
+      await planLlamaLoad(
+        { ...input({ dflash: true }), modelId },
+        deps({
+          backendSupportsDflashSpec: async () => true,
+          fileSize: async (path) => (path.endsWith(file) ? size : 100),
+          readModelYml: async () => yml({ dflash_draft_path: file }),
+          verifyDflashDraft,
+        })
+      )
+      expect(verifyDflashDraft).toHaveBeenCalledWith('/data/' + file, { size, sha256 })
+    }
+  )
+
+  it('verifies a selected Qwen DFlash file without scanning or changing the quant', async () => {
+    const installedModelDir = vi.fn(async () => '/data/registered')
+    const verifyDflashDraft = vi.fn(async () => {})
+    const file = 'qwen3.5-9b-dflash-Q4_K_M.gguf'
+    const plan = await planLlamaLoad(
+      { ...input({ dflash: true }), modelId: 'Qwen3.5-9B' },
+      deps({
+        checkDflashSupport: () => true,
+        backendSupportsDflashSpec: async () => true,
+        installedModelDir,
+        readModelYml: async () => yml({ dflash_draft_path: file }),
+        verifyDflashDraft,
+      })
+    )
+    expect(installedModelDir).not.toHaveBeenCalled()
+    expect(plan.config.dflash_draft_path).toBe('/data/' + file)
+    expect(verifyDflashDraft).toHaveBeenCalledTimes(1)
+  })
+
+  it('probes and launches Muse DFlash2 with the verified local selector', async () => {
+    const modelId = 'AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M'
+    const filename = 'dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf'
+    const verifyDflashDraft = vi.fn(async () => {})
+    const plan = await planLlamaLoad(
+      { ...input({ dflash: true }, { dflash_block_size: 16 }), modelId },
+      deps({
+        backendSupportsDflashSpec: async (_, __, spec) => spec === 'draft-dflash2',
+        readModelYml: async () => yml({ dflash_draft_path: filename }),
+        verifyDflashDraft,
+      })
+    )
+    expect(verifyDflashDraft).toHaveBeenCalledWith('/data/' + filename, {
+      size: 1573620736,
+      sha256: 'ade49be1cfe1eb9c697431ebd0c86533529207ce19bebc8b98d1ecabe755611a',
+    })
+    const { argv } = planLlamaArgs(plan.config, {
+      provider: 'llamacpp-upstream',
+      isEmbedding: false,
+      modelId,
+      modelPath: plan.modelPath,
+      port: plan.port,
+    })
+    expect(argv.slice(argv.indexOf('--model-draft'), argv.indexOf('--model-draft') + 6)).toEqual([
+      '--model-draft',
+      '/data/' + filename,
+      '--spec-type',
+      'draft-dflash2',
+      '--spec-draft-n-max',
+      '15',
+    ])
+  })
+
+  it('never substitutes legacy DFlash for Muse DFlash2 or uses a damaged selector', async () => {
+    const request = { ...input({ dflash: true }), modelId: 'AtomicChat/Muse-Glimmer-1_5-30B-IQ4_XS' }
+    const legacy = deps({
+      backendSupportsDflashSpec: async (_, __, spec) => spec === 'draft-dflash',
+      readModelYml: async () => yml({ dflash_draft_path: 'dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf' }),
+    })
+    expect((await planLlamaLoad(request, legacy)).config.dflash).toBe(false)
+    await expect(
+      planLlamaLoad(request, {
+        ...legacy,
+        backendSupportsDflashSpec: async () => true,
+        verifyDflashDraft: async () => {
+          throw new Error('Hash mismatch')
+        },
+      })
+    ).rejects.toThrow('Hash mismatch')
+  })
+
   it('never looks for drafts on the TurboQuant provider, whatever the settings say', async () => {
     const ensureGemmaMtpDraft = vi.fn(async () => {})
     const ensureDflashDraft = vi.fn(async () => {})

@@ -98,7 +98,8 @@ import type { BackendFallbackTrigger } from './load-failure.js'
 import { autoUnloadTargets, llamaGpuFootprint, nextRetry, planLlamaLoad, withPort } from './load-plan.js'
 import type { LlamacppEngineSettings, LoadPlan, LoadPlanDeps } from './load-plan.js'
 import { classifyBackendMismatch, formatLoadError, isConcreteVersionBackend, packDirOfExe } from './policy.js'
-import { checkSpecTypeSupport, DFLASH_SPEC_TYPE } from './probe.js'
+import { verifyDownloadedFile } from '../../downloads/index.js'
+import { checkSpecTypeSupport } from './probe.js'
 import { RuntimeDeviceAccumulator } from './runtime-device.js'
 
 export type EmitFn = <K extends keyof CoreEvents>(name: K, payload: CoreEvents[K]) => void
@@ -706,8 +707,11 @@ export class LlamacppRuntime implements LocalRuntime {
       ...(this.options.selectedDsparkPath ? { selectedDsparkPath: this.options.selectedDsparkPath } : {}),
       backendSupportsDsparkSpec: (exePath, env) =>
         checkSpecTypeSupport(exePath, 'draft-dspark', env, dirname(exePath)),
-      backendSupportsDflashSpec: (exePath, env) =>
-        checkSpecTypeSupport(exePath, DFLASH_SPEC_TYPE, env, dirname(exePath)),
+      backendSupportsDflashSpec: (exePath, env, spec) =>
+        checkSpecTypeSupport(exePath, spec, env, dirname(exePath)),
+      signal: opts.signal,
+      installedModelDir: async (id) => (await registry.get(id)).dir,
+      verifyDflashDraft: (path, expected) => verifyDownloadedFile(expected, path, undefined, opts.signal),
       resolveLlama3TemplateOverride: (modelId, embedded) =>
         resolveLlama3TemplateOverride(modelId, embedded) ?? undefined,
       strictSystemGuardSignature: STRICT_SYSTEM_GUARD_SIGNATURE,

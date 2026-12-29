@@ -27,6 +27,38 @@ describe('unified model catalog', () => {
     expect(atomicModelRevision(catalog, 'AtomicChat/Qwen3.5-4B-GGUF')).toMatch(/^[0-9a-f]{40}$/)
     expect(atomicModelRevision(catalog, 'someone/unknown')).toBeUndefined()
   })
+  it('projects adapter 5 separately and accepts snapshots without its collection', () => {
+    const catalog = parseAtomicModelCatalog(structuredClone(baseline))
+    const name = 'atomic-engine-v5-models'
+    expect(projectAtomicModelCollection(catalog, name)).toEqual({ schema_version: 1, models: [] })
+    const make = (runtime: string) => {
+      const model = 'chat:owner/' + runtime
+      const variant = 'atomic-engine'
+      catalog.models[model] = {
+        kind: 'chat',
+        format: 'gguf',
+        definition: { model_name: 'owner/' + runtime, revision: 'a'.repeat(40) },
+        files: [{ path: 'weights.gguf', size: 10 }],
+        variants: { [variant]: { runtime, files: ['weights.gguf'] } },
+      }
+      return { model, variant }
+    }
+    const header = { schema_version: 1 }
+    const maya = make('maya-ds4')
+    catalog.collections['atomic-engine-models'] = { header, entries: [maya] }
+    const entries = [make('muse-glimmer'), make('nemochonk')]
+    catalog.collections[name] = { header, entries }
+    const parsed = parseAtomicModelCatalog(catalog)
+    expect(projectAtomicModelCollection(parsed, name).models).toEqual(
+      entries.map((ref) => catalog.models[ref.model]!.definition)
+    )
+    expect(projectAtomicModelCollection(parsed, 'atomic-engine-models').models).toEqual([
+      catalog.models[maya.model]!.definition,
+    ])
+    entries.push(maya)
+    expect(() => parseAtomicModelCatalog(catalog)).toThrow('Invalid adapter 5 selection')
+  })
+
   it('keeps GenieX and the audio models already present in the released catalogs', () => {
     const catalog = parseAtomicModelCatalog(baseline)
     const geniex = projectAtomicModelCollection(catalog, 'geniex-models').models as Record<string, unknown>[]

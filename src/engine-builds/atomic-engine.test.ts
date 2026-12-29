@@ -321,3 +321,161 @@ it.each(['linux', 'windows'])('gates Nano Auto behind the CUDA 13 v4 adapter on 
   ])
     expect(() => parse(bad)).toThrow()
 })
+
+const muse = {
+  ...variant.quants[0]!,
+  model_id: 'AtomicChat/Muse-Glimmer-1.5-30B-IQ4_XS',
+  model_repo: 'AtomicChat/Muse-Glimmer-1.5-30B-GGUF',
+  runtime: 'muse-glimmer',
+  context_length: 32768,
+  reasoning: false,
+  tools: true,
+  mtp: false,
+}
+const museDraft = { ...muse.weights[0]!, revision: '619390072127e77440c743b493326064e7d00146' }
+const nano = {
+  ...muse,
+  model_id: 'AtomicChat/NemoChonk-Nano-95B-A7B-Preview-IQ2_M',
+  model_repo: 'AtomicChat/NemoChonk-Nano-95B-A7B-GGUF',
+  runtime: 'nemochonk',
+  reasoning: true,
+  tools: true,
+  context_length: 1048576,
+  dflash2: { ...muse.weights[0]!, revision: '2c976a2ae843a4847bb681f62ece2e378c495f6e' },
+}
+const parseV5 = (change: object, adapter_version = 5) =>
+  parseAtomicManifest({
+    schema_version: 1,
+    releases: [
+      {
+        tag: 'atomic-v0.1.66-r16',
+        minimum_core_version: '0.26.10',
+        adapter_version,
+        variants: [{ ...variant, ...change }],
+      },
+    ],
+  })
+const assetsFor = (names: string[]) => ({
+  repo: muse.model_repo,
+  revision: '2c196a1998a5cc4555840d64655386d1014014ea',
+  files: names.map((name) => ({ ...muse.weights[0]!, name })),
+})
+
+it.each([
+  { target: 'macos-arm64-metal', names: ['selector.bin', 'vocab.bin'] },
+  { target: 'linux-x86_64-cuda13', names: ['muse-rep.bin', 'selector.bin'] },
+  { target: 'windows-x86_64-cuda13', names: ['muse-rep.bin'] },
+])('v5 installs just the pinned Muse assets alongside the worker for $target', ({ target, names }) => {
+  const assets = assetsFor(names)
+  const windows = target.startsWith('windows-')
+  const metal = target.startsWith('macos-')
+  const cudaId = 'AtomicChat/Muse-Glimmer-1.5-30B-GSQ-RCO-7460M-IQ2_XXS_XS'
+  const base = { ...muse, model_id: metal ? muse.model_id : cudaId }
+  const qualified = windows ? base : { ...base, dflash2: museDraft }
+  const v = {
+    target,
+    minimum_driver: '580.65',
+    muse_assets: assets,
+    quants: [qualified, nano],
+  }
+  const manifest = parseV5(v)
+  const legacy = { ...qualified, tools: false, context_length: 4096 }
+  const previous = parseV5({ ...v, quants: [legacy, nano] })
+  expect(previous.releases[0]?.variants[0]?.quants[0]).toEqual(legacy)
+  expect(descriptor.archives(manifest, target).slice(1)).toEqual(
+    assets.files.map((file) => ({
+      ...file,
+      dataDirectory: 'muse-assets',
+      unpackedBytes: 0,
+      url: `https://huggingface.co/${assets.repo}/resolve/${assets.revision}/muse-assets/${file.name}`,
+    }))
+  )
+  expect(() => parseV5(v, 4)).toThrow()
+  const wrongId = metal ? cudaId : muse.model_id
+  expect(() => parseV5({ ...v, quants: [{ ...qualified, model_id: wrongId }] })).toThrow()
+  expect(() => parseV5({ ...v, quants: [windows ? { ...base, dflash2: museDraft } : base] })).toThrow()
+  const { dflash2: draft, ...withoutDraft } = nano
+  expect(() => parseV5({ ...v, quants: [qualified, withoutDraft] })).toThrow()
+  const split = { ...nano, model_id: nano.model_id.replace('IQ2_M', 'MXFP4_MOE'), dflash2: draft }
+  expect(() => parseV5({ ...v, quants: [qualified, split] })).toThrow()
+  const shards = { ...split, weights: [...nano.weights, ...nano.weights] }
+  const parseSplit = () => parseV5({ ...v, quants: [qualified, shards] })
+  if (metal) expect(parseSplit).toThrow()
+  else expect(parseSplit).not.toThrow()
+  for (const bad of [
+    undefined,
+    { ...assets, repo: 'Lab/Other' },
+    { ...assets, revision: 'main' },
+    assetsFor(['../selector.bin']),
+    assetsFor(names.slice(1)),
+    assetsFor([...names, names[0]!]),
+    { ...assets, files: assets.files.map((f) => ({ ...f, sha256: 'bad' })) },
+  ])
+    expect(() => parseV5({ ...v, muse_assets: bad })).toThrow()
+})
+
+it('preserves the Nano tools flag in both current and earlier v5 manifests', () => {
+  for (const tools of [true, false]) {
+    const manifest = parseV5({ quants: [{ ...nano, tools }] })
+    expect(manifest.releases[0]?.variants[0]?.quants[0]?.tools).toBe(tools)
+  }
+  expect(() => parseV5({ quants: [{ ...nano, tools: 'true' }] })).toThrow()
+})
+
+it('v5 rejects unqualified capabilities, target layouts and mutable draft paths', () => {
+  const muse_assets = assetsFor(['selector.bin', 'vocab.bin'])
+  for (const change of [
+    { reasoning: true },
+    { tools: false },
+    { tools: 'true' },
+    { mtp: true },
+    { dspark: [] },
+    { context_length: 4096 },
+    { context_length: 32769 },
+    { tools: false, context_length: 4097 },
+    { dflash2: nano.dflash2 },
+    { dflash2: muse.weights[0] },
+    { dflash2: { ...museDraft, revision: 'main' } },
+  ])
+    expect(() => parseV5({ muse_assets, quants: [{ ...muse, dflash2: museDraft, ...change }] })).toThrow()
+  for (const change of [
+    { model_repo: 'Lab/Other' },
+    { weights: [...nano.weights, ...nano.weights] },
+    { dflash2: museDraft },
+    { dflash2: nano.weights[0] },
+    { dflash2: { ...nano.dflash2, sha256: 'bad' } },
+  ])
+    expect(() => parseV5({ quants: [{ ...nano, ...change }] })).toThrow()
+  expect(() => parseV5({ target: 'linux-x86_64-cuda12', minimum_driver: '580', quants: [nano] })).toThrow()
+})
+
+it.skipIf(process.platform === 'win32')('v5 probes both Auto modes on Metal', async () => {
+  const data = await makeTmpDataFolder()
+  try {
+    const manifest = parseV5({
+      muse_assets: assetsFor(['selector.bin', 'vocab.bin']),
+      quants: [{ ...muse, dflash2: museDraft }, nano],
+    })
+    const selected = descriptor.release(manifest)!
+    const exe = join(data.root, variant.executable)
+    await mkdir(join(data.root, 'native'))
+    const probe = async (flags: string) => {
+      await writeFile(
+        exe,
+        '#!/bin/sh\necho "--serve --auto --no-draft --nemochonk --eos-ids ' + flags + '" >&2\nexit 2\n',
+        { mode: 0o755 }
+      )
+      await descriptor.probe(
+        data.root,
+        { platform: process.platform, env: process.env } as EngineContext,
+        variant.target,
+        selected
+      )
+    }
+    await expect(probe('--context-cap')).rejects.toThrow('Muse Auto')
+    await expect(probe('--muse-assets')).rejects.toThrow('context negotiation')
+    await probe('--muse-assets --context-cap')
+  } finally {
+    await data.cleanup()
+  }
+})

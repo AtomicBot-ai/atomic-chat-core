@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { rmSync } from 'node:fs'
-import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -110,6 +110,43 @@ describe('Downloader', () => {
     expect(last).toEqual({ taskId: 't1', transferred: body.length, total: body.length, percent: 100 })
     expect(dl.active()).toEqual([])
   })
+
+  it.each([false, true])(
+    'preserves the optional draft marker on publish (complete partial=%s)',
+    async (complete) => {
+      const dataFolder = await mkdtemp(join(tmpdir(), 'atomic-draft-marker-'))
+      try {
+        const url = 'https://fixture.invalid/draft'
+        const marker = join(dataFolder, 'draft.url')
+        if (complete) {
+          await writeFile(marker, url)
+          await writeFile(join(dataFolder, 'draft.tmp'), 'draft')
+        }
+        const fetchDraft = vi.fn<typeof fetch>(async () => {
+          await rename(marker, marker + '.original')
+          await writeFile(marker, 'replacement')
+          return new Response('draft')
+        })
+        const dl = new Downloader({
+          dataFolder,
+          platform: process.platform,
+          fetch: fetchDraft,
+          availableSpace: async () => undefined,
+          emit: () => {},
+        })
+        const sha256 = createHash('sha256').update('draft').digest('hex')
+        await dl.download('optional', [{ url, save_path: 'draft', sha256, size: 5 }], {
+          resume: true,
+          opportunistic: { connectTimeoutMs: 3000, idleTimeoutMs: 8000 },
+        })
+        expect(fetchDraft).toHaveBeenCalledTimes(complete ? 0 : 1)
+        expect(await readFile(marker, 'utf8')).toBe(complete ? url : 'replacement')
+        expect(await readFile(join(dataFolder, 'draft'), 'utf8')).toBe('draft')
+      } finally {
+        await rm(dataFolder, { recursive: true, force: true })
+      }
+    }
+  )
 
   it('resumes a partial download with a Range request when the .url matches', async () => {
     server.files.set('/resume.bin', { body })

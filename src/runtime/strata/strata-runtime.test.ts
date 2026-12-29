@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { AtomicCoreError } from '../../contracts/index.js'
 import { StrataRuntime } from './strata-runtime.js'
 import type { StrataControlStatus } from './strata-control-plan.js'
-import type { GpuClaimHook } from '../shared/index.js'
+import type { GpuClaimHook, LocalLoadOptions } from '../shared/index.js'
 const ready = { state: 'ready', hostPid: 111, ownerId: 'a'.repeat(32), instanceId: 'b'.repeat(32) } as const
 function fixture(logPath?: string, monitorPollMs?: number, provider: 'strata' | 'atomic-engine' = 'strata') {
   const status = vi.fn(async (): Promise<StrataControlStatus> => ready)
@@ -17,26 +17,49 @@ function fixture(logPath?: string, monitorPollMs?: number, provider: 'strata' | 
   const expose = vi.fn(async () => ({ port: 10300, apiKey: 'gateway-key', close }))
   const start = vi.fn(async () => ({ state: 'starting' as const }))
   const claimGpu = vi.fn<GpuClaimHook>(async (_claim, _signal, granted) => granted?.())
+  const preparations: LocalLoadOptions[] = []
   const runtime = new StrataRuntime({
     provider,
-    prepare: async () => ({
-      build: '/build',
-      gpuId: 'gpu-1',
-      modelPath: '/source/model.gguf',
-      timeoutMs: 1_000,
-      owner: { start, status, stop },
-      ...(logPath ? { logPath } : {}),
-      httpHealthFailure: httpHealth,
-      expose,
-    }),
+    prepare: async (_id, _generation, options) => {
+      preparations.push(options)
+      return {
+        build: '/build',
+        gpuId: 'gpu-1',
+        modelPath: '/source/model.gguf',
+        timeoutMs: 1_000,
+        owner: { start, status, stop },
+        ...(logPath ? { logPath } : {}),
+        httpHealthFailure: httpHealth,
+        expose,
+      }
+    },
     pollMs: 1,
     ...(monitorPollMs === undefined ? {} : { monitorPollMs }),
     claimGpu,
     emit,
     log,
   })
-  return { runtime, status, stop, httpHealth, expose, start, close, claimGpu, emit, log }
+  return { runtime, status, stop, httpHealth, expose, start, close, claimGpu, emit, log, preparations }
 }
+
+it.each(['atomic-engine', 'strata'] as const)(
+  'recreates %s without starting new DFlash2 transfers',
+  async (provider) => {
+    const f = fixture(undefined, undefined, provider)
+    try {
+      const options = { proxy: { url: 'http://proxy.test' } }
+      await f.runtime.load('model', options)
+      expect(await f.runtime.recreateSession('model')).toMatchObject({ ok: true })
+      expect(f.preparations).toEqual([
+        options,
+        provider === 'atomic-engine' ? { overrides: { download_dflash2: false } } : {},
+      ])
+    } finally {
+      await f.runtime.shutdown()
+    }
+  }
+)
+
 it.each([
   {
     name: 'Strata hybrid buffer exhaustion',

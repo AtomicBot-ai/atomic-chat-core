@@ -33,8 +33,8 @@ export interface AtomicCompanion extends AtomicFilePin {
   name: string
 }
 export interface AtomicQuant {
-  runtime?: 'maya-ds4' | 'nemochonk'
-  dflash2?: AtomicFilePin
+  runtime?: 'maya-ds4' | 'nemochonk' | 'muse-glimmer'
+  dflash2?: AtomicFilePin & { revision?: string }
   dspark?: AtomicCompanion[]
   projectors?: AtomicCompanion[]
   engram?: AtomicCompanion[]
@@ -51,6 +51,13 @@ export interface AtomicQuant {
 }
 export const QWEN_DRAFT_FILES = ['config.json', 'model.safetensors'] as const
 const draftRepo = 'AtomicChat/Qwen4-35B-A3B-Uncensored-GSQ-RCO-GGUF'
+const museRepo = 'AtomicChat/Muse-Glimmer-1.5-30B-GGUF'
+const nanoRepo = 'AtomicChat/NemoChonk-Nano-95B-A7B-GGUF'
+const museFiles = new Map([
+  ['macos-arm64-metal', ['selector.bin', 'vocab.bin']],
+  ['linux-x86_64-cuda13', ['muse-rep.bin', 'selector.bin']],
+  ['windows-x86_64-cuda13', ['muse-rep.bin']],
+])
 interface DFlash2 {
   'repo': string
   'revision': string
@@ -60,6 +67,7 @@ interface DFlash2 {
 }
 export interface AtomicVariant {
   dflash2?: DFlash2
+  muse_assets?: { repo: string; revision: string; files: AtomicCompanion[] }
   target: string
   engine: Archive
   executable: string
@@ -104,7 +112,78 @@ function companions(value: unknown, limit: number) {
       value.every((p) => archive(p) && p.name.toLowerCase().endsWith('.gguf')))
   )
 }
-function validQuant(q: unknown, maya: boolean, nano = false) {
+function validMuseAssets(value: unknown, target: string) {
+  const required = museFiles.get(target)
+  if (
+    !required ||
+    !record(value) ||
+    value.repo !== museRepo ||
+    value.revision !== '2c196a1998a5cc4555840d64655386d1014014ea'
+  )
+    return false
+  const files = value.files
+  return (
+    Array.isArray(files) &&
+    files.length === required.length &&
+    files.every(archive) &&
+    required.every((name, i) => files[i]?.name === name)
+  )
+}
+
+function validRuntime(q: Record<string, unknown>, maya: boolean, adapter: number, target: string) {
+  const nano = q.runtime === 'nemochonk'
+  const muse = q.runtime === 'muse-glimmer'
+  if (adapter === 5 && ((q.model_repo === nanoRepo) !== nano || (q.model_repo === museRepo) !== muse))
+    return false
+  if (nano || muse) {
+    if (adapter === 4 ? !nano || !target.endsWith('-cuda13') : adapter !== 5 || !museFiles.has(target))
+      return false
+    if (
+      q.mtp !== false ||
+      (adapter === 4 && q.tools !== false) ||
+      q.reasoning !== nano ||
+      ['dspark', 'projectors', 'engram'].some((k) => k in q)
+    )
+      return false
+    if ((muse || target === targets[0]) && (!Array.isArray(q.weights) || q.weights.length !== 1)) return false
+    // Earlier v5 installs pin Muse to 4K without tool calling.
+    if (muse && q.context_length !== (q.tools ? 32768 : 4096)) return false
+    // Nano positions include batch padding and must fit a signed 32-bit index.
+    if (Number(q.context_length) < 2 || Number(q.context_length) > 2_147_483_647 - 2048) return false
+    if (adapter === 4) return !('dflash2' in q) || (pin(q.dflash2) && !('revision' in q.dflash2))
+    // Auto selects a preset from the target and exact weight layout. Only Windows Muse uses repeat alone.
+    const metal = target === targets[0]
+    if (muse) {
+      const suffix = metal ? 'IQ4_XS' : 'GSQ-RCO-7460M-IQ2_XXS_XS'
+      if (q.model_id !== 'AtomicChat/Muse-Glimmer-1.5-30B-' + suffix) return false
+      if (target.startsWith('windows-')) return !('dflash2' in q)
+    } else {
+      const prefix = 'AtomicChat/NemoChonk-Nano-95B-A7B-Preview-'
+      const single = q.model_id === prefix + 'IQ2_M'
+      if (!single && (metal || (q.model_id !== prefix + 'Q4_K_M' && q.model_id !== prefix + 'MXFP4_MOE')))
+        return false
+      if (!Array.isArray(q.weights) || q.weights.length !== (single ? 1 : 2)) return false
+    }
+    return (
+      pin(q.dflash2) &&
+      'revision' in q.dflash2 &&
+      q.dflash2.revision ===
+        (muse ? '619390072127e77440c743b493326064e7d00146' : '2c976a2ae843a4847bb681f62ece2e378c495f6e')
+    )
+  }
+  if ('dflash2' in q) return false
+  if (q.runtime === 'maya-ds4')
+    return (
+      maya &&
+      q.mtp === false &&
+      companions(q.dspark, 1) &&
+      companions(q.projectors, 1) &&
+      companions(q.engram, 32)
+    )
+  return !['runtime', 'dspark', 'projectors', 'engram'].some((k) => k in q)
+}
+
+function validQuant(q: unknown, maya: boolean, adapter: number, target: string) {
   return (
     record(q) &&
     typeof q.model_id === 'string' &&
@@ -113,23 +192,7 @@ function validQuant(q: unknown, maya: boolean, nano = false) {
     modelId.test(q.model_repo) &&
     !('structured_output' in q) &&
     !('alternativeWeights' in q) &&
-    (!('dflash2' in q) || (q.runtime === 'nemochonk' && pin(q.dflash2))) &&
-    (q.runtime === 'nemochonk'
-      ? nano &&
-        q.mtp === false &&
-        q.tools === false &&
-        q.reasoning === true &&
-        Number(q.context_length) >= 2 &&
-        // Match NemoChonk::max_context. Padded batches use signed 32-bit positions.
-        Number(q.context_length) <= 2_147_483_647 - 2048 &&
-        !['dspark', 'projectors', 'engram'].some((k) => k in q)
-      : q.runtime === 'maya-ds4'
-        ? maya &&
-          q.mtp === false &&
-          companions(q.dspark, 1) &&
-          companions(q.projectors, 1) &&
-          companions(q.engram, 32)
-        : !['runtime', 'dspark', 'projectors', 'engram'].some((k) => k in q)) &&
+    validRuntime(q, maya, adapter, target) &&
     Array.isArray(q.weights) &&
     q.weights.length > 0 &&
     q.weights.every(pin) &&
@@ -155,6 +218,7 @@ function argv(v: unknown): v is string[] {
 }
 function validVariant(v: unknown, adapter: number) {
   if (!record(v) || typeof v.target !== 'string') return false
+  const target = v.target
   const cuda13 = v.target.endsWith('-cuda13')
   const maya =
     adapter >= 3 &&
@@ -177,7 +241,10 @@ function validVariant(v: unknown, adapter: number) {
     (maya
       ? /\.(zip|tar\.gz)$/.test(v.engine.name) && v.executable !== v.maya_executable
       : !('maya_executable' in v)) &&
-    v.quants.every((q) => validQuant(q, maya, adapter === 4 && cuda13)) &&
+    v.quants.every((q) => validQuant(q, maya, adapter, target)) &&
+    (v.quants.some((q) => q.runtime === 'muse-glimmer')
+      ? adapter === 5 && validMuseAssets(v.muse_assets, target)
+      : !('muse_assets' in v)) &&
     new Set(v.quants.map((q) => q.model_id)).size === v.quants.length &&
     argv(v.args) &&
     v.args.includes('{weights}') &&
@@ -217,7 +284,13 @@ export function parseAtomicManifest(raw: unknown): AtomicManifest {
     )
       throw new Error('Invalid Atomic Engine release.')
     tags.add(r.tag)
-    if (r.adapter_version !== 2 && r.adapter_version !== 3 && r.adapter_version !== 4) continue
+    if (
+      r.adapter_version !== 2 &&
+      r.adapter_version !== 3 &&
+      r.adapter_version !== 4 &&
+      r.adapter_version !== 5
+    )
+      continue
     if (typeof r.minimum_core_version !== 'string' || !/^\d+\.\d+\.\d+$/.test(r.minimum_core_version))
       throw new Error('Invalid minimum Atomic Engine core version.')
     if (compareVersion(r.minimum_core_version, CORE_VERSION) > 0) continue
@@ -265,7 +338,7 @@ export function parseAtomicManifest(raw: unknown): AtomicManifest {
         if (
           !quant ||
           quant.runtime ||
-          !validQuant({ ...quant, weights }, false) ||
+          !validQuant({ ...quant, weights }, false, release.adapter_version, target) ||
           quant.weights.map((p) => p.sha256).join(',') === digests ||
           seen.has(key)
         )
@@ -380,12 +453,23 @@ export const atomicEngineDescriptor: EngineDescriptor<AtomicManifest> = {
       v = r?.variants.find((v) => v.target === id)
     if (!v || !r) throw new Error('Missing Atomic Engine release variant.')
     const draft = v.dflash2
+    const assets = v.muse_assets
     return [
       {
         ...v.engine,
         ...(!/\.(zip|tar\.gz)$/.test(v.engine.name) ? { singleExecutable: true } : {}),
         url: 'https://github.com/' + repo + '/releases/download/' + r.tag + '/' + v.engine.name,
       },
+      ...(assets
+        ? assets.files.map(({ name, size, sha256 }) => ({
+            name,
+            size,
+            sha256,
+            url: `https://huggingface.co/${assets.repo}/resolve/${assets.revision}/muse-assets/${name}`,
+            dataDirectory: 'muse-assets',
+            unpackedBytes: 0,
+          }))
+        : []),
       ...(draft
         ? ([...QWEN_DRAFT_FILES, 'LICENSE'] as const).map((name) => ({
             name,
@@ -422,6 +506,14 @@ export const atomicEngineDescriptor: EngineDescriptor<AtomicManifest> = {
         throw new Error('Atomic Engine does not advertise --serve.')
       if (
         executable === v.executable &&
+        v.muse_assets &&
+        !['--auto', '--muse-assets', '--eos-ids', '--no-draft'].every((flag) =>
+          new RegExp(flag + '(?:\\s|$)').test(help.stdout + help.stderr)
+        )
+      )
+        throw new Error('atomic-engine does not advertise Muse Auto.')
+      if (
+        executable === v.executable &&
         v.quants.some((q) => q.runtime === 'nemochonk') &&
         (!/--nemochonk\b/.test(help.stdout + help.stderr) ||
           !/--auto(?:\s|$)/.test(help.stdout + help.stderr))
@@ -429,7 +521,11 @@ export const atomicEngineDescriptor: EngineDescriptor<AtomicManifest> = {
         throw new Error('Atomic Engine does not advertise Nano Auto.')
       if (
         executable === v.executable &&
-        v.quants.some((q) => q.runtime === 'nemochonk' && q.context_length > 32768) &&
+        v.quants.some(
+          (q) =>
+            q.runtime === 'nemochonk' &&
+            (q.context_length > 32768 || selected?.atomicRelease?.adapter_version === 5)
+        ) &&
         !/--context-cap(?:\s|$)/.test(help.stdout + help.stderr)
       )
         throw new Error('Atomic Engine does not advertise Nano context negotiation.')

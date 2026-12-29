@@ -1,6 +1,6 @@
 /**
  * Capability probe: does the installed `llama-server` advertise a speculative type in its `-h`
- * output? Port of `check_spec_type_support` in the plugin's `commands.rs` (5 s budget, substring
+ * output? Port of `check_spec_type_support` in the plugin's `commands.rs` (5 s budget, token
  * match over stdout+stderr). `runHelp` is the run itself, for a caller that judges the output and
  * the exit on its own (the decision engine gate, which takes only a finished help screen as proof).
  */
@@ -99,5 +99,6 @@ export async function checkSpecTypeSupport(
   cwd: string | undefined,
   deps: ProbeDeps = {}
 ): Promise<boolean> {
-  return (await runHelp(exePath, env, cwd, deps)).output.includes(specType)
+  const { output } = await runHelp(exePath, env, cwd, deps)
+  return output.split(/[^A-Za-z0-9_-]+/).includes(specType)
 }

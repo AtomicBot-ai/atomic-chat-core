@@ -5,7 +5,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { connect } from 'node:net'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { cores, data, useCoreHarness } from '../../test/helpers/core-harness.js'
 import { FAKE_TUNNEL_URL, fakeCloudflaredCommand } from '../../test/helpers/fake-cloudflared.js'
 import type { FakeCloudflaredMode } from '../../test/helpers/fake-cloudflared.js'
@@ -127,7 +127,9 @@ describe('remote access through a real core', () => {
     // The key still guards the API; the Host gate now lets the tunnel's name through to it.
     expect(await hostRequest(port, TUNNEL_HOST)).toBe(401)
     expect(await hostRequest(port, 'other-name.trycloudflare.com')).toBe(403)
-    const journal = JSON.parse(await readFile(data.layout.core.remoteAccessTunnel, 'utf8')) as { pid: number }
+    // The online event can precede the asynchronous journal rename on Windows.
+    const record = await vi.waitFor(() => readFile(data.layout.core.remoteAccessTunnel, 'utf8'))
+    const journal = JSON.parse(record) as { pid: number }
     expect(journal.pid).toBe(spawned[0]?.pid)
 
     expect(await core.stopRemoteAccess()).toMatchObject({ state: 'off', url: null, canStart: true })
