@@ -84,9 +84,9 @@ it('merges long Muse CJK pieces by rank and leftmost position, including new nei
     false,
     true
   )
-  const triple = model.control(a.repeat(3))
-  const pair = model.control(a.repeat(2))
-  const prefix = model.control(b + a.repeat(3))
+  const triple = vocabulary.indexOf(a.repeat(3))
+  const pair = vocabulary.indexOf(a.repeat(2))
+  const prefix = vocabulary.indexOf(b + a.repeat(3))
   for (const triples of [6, 7, 2730]) {
     const text = '文' + '中'.repeat(triples * 3 + 2)
     expect(model.encode(text)).toEqual([prefix, ...Array(triples - 1).fill(triple), pair])
