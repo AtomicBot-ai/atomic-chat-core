@@ -1,5 +1,6 @@
 export { prepareMayaPack, type MayaInputs } from './maya-pack.js'
 export type { MayaWorker } from './maya-image.js'
-export { AtomicProcess } from './process.js'
+export { AtomicProcess, probeDeepSeek, probeDeepSeekQuants, r2Context } from './process.js'
 export { exposeAtomicEngine } from './server.js'
 export { QwenTokenizer } from './tokenizer.js'
+export { DeepSeekAuto } from './deepseek-auto.js'

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mayaLaunchOptions, parseMayaSettings } from '../settings/index.js'
 import { stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -5,10 +6,15 @@ import { freemem } from 'node:os'
 import { contextLengthExceededError } from '../server/public/index.js'
 import { AtomicCoreError } from '../contracts/index.js'
 import { sha256File, type Downloader } from '../downloads/index.js'
-import { prepareAtomicAuto } from './atomic-auto.js'
+import { r2Profile } from './r2-profile.js'
+import { prepareAtomicAuto, prepareDeepSeekR2 } from './atomic-auto.js'
 import type { DataLayout } from '../config/index.js'
 import {
   atomicDevice,
+  r2AdditionalWeights,
+  r2Layout,
+  r2ModelId,
+  r2Uncensored,
   QWEN_DRAFT_FILES,
   type AtomicFilePin,
   type AtomicQuant,
@@ -22,6 +28,10 @@ import { StrataRuntime, type StrataHostFacts } from '../runtime/strata/index.js'
 import { planContextWindow } from '../runtime/llamacpp/index.js'
 import {
   AtomicProcess,
+  DeepSeekAuto,
+  probeDeepSeek,
+  probeDeepSeekQuants,
+  r2Context,
   QwenTokenizer,
   exposeAtomicEngine,
   prepareMayaPack,
@@ -31,6 +41,8 @@ import {
 
 interface Options {
   downloader?: Pick<Downloader, 'download' | 'cancel'>
+  probeDeepSeek?: typeof probeDeepSeek
+  probeDeepSeekQuants?: typeof probeDeepSeekQuants
   native?: (...args: ConstructorParameters<typeof AtomicProcess>) => AtomicProcess
   layout: DataLayout
   build(): Promise<Build | undefined>
@@ -68,12 +80,64 @@ function quantFor(v: AtomicVariant, entry: ModelEntry) {
     const match = v.quants.find((q) => q.runtime === 'nemochonk' && q.model_id === canonical)
     if (match) return match
   }
+  const canonical = entry.id.replace(/^AtomicChat\//, '').replace('V4_1', 'V4.1')
+  const qualified = 'AtomicChat/' + canonical
+  if (requiresR2(qualified) || Object.hasOwn(r2AdditionalWeights, qualified))
+    return v.quants.find((q) => q.model_id === qualified)
   const byName = entry.id.includes('/') ? [] : v.quants.filter((q) => q.model_id.endsWith('/' + entry.id))
   if (byName.length === 1) return byName[0]
   if (!entry.yml.model_sha256) return
   const digest = entry.yml.model_sha256.toLowerCase()
   const byDigest = v.quants.filter((q) => weightSets(q).some((set) => set[0]?.sha256 === digest))
-  return byDigest.length === 1 ? byDigest[0] : undefined
+  const candidate = byDigest.length === 1 ? byDigest[0] : undefined
+  // A common first shard cannot establish a DeepSeek checkpoint's identity.
+  if (candidate && !requiresR2(candidate.model_id) && !Object.hasOwn(r2AdditionalWeights, candidate.model_id))
+    return candidate
+}
+
+// These layouts require R2 even if the cached catalog is missing the
+// optional worker profile. Published release records still say maya-ds4.
+function requiresR2(id: string) {
+  return id === r2ModelId || id === r2Uncensored.model_id
+}
+
+type R2Support = { info: boolean; quants?: string[] }
+type Route = 'legacy' | 'ds41-r2' | 'unavailable'
+
+// Only a legacy catalog or a worker without this quant selects Maya. Once
+// supported, missing or inconsistent pins must stop the load on the R2 path.
+function routeFor(v: AtomicVariant, q: AtomicQuant, support: R2Support): Route {
+  const r = v.deepseek_r2
+  const layout = r2Layout(r, q.model_id)
+  if (!r || !layout) {
+    const declared =
+      Object.hasOwn(r2AdditionalWeights, q.model_id) && Object.hasOwn(r?.additional_weights ?? {}, q.model_id)
+    return requiresR2(q.model_id) || declared ? 'unavailable' : 'legacy'
+  }
+  if (!requiresR2(q.model_id)) {
+    if (!support.quants) return 'unavailable'
+    if (!support.quants.includes(layout.quant)) return 'legacy'
+  }
+  const draft = q.dspark?.[0]
+  if (
+    !support.info ||
+    q.runtime !== 'maya-ds4' ||
+    q.model_repo !== layout.model_repo ||
+    q.weights.length !== 7 ||
+    q.engram?.length ||
+    q.dspark?.length !== 1 ||
+    !draft ||
+    draft.name !== r2Profile.draftName ||
+    draft.sha256 !== r2Profile.draft ||
+    draft.size !== r2Profile.draftSize ||
+    r.draft_revision !== r2Profile.draftRevision ||
+    r.micro.sha256 !== r2Profile.micro ||
+    createHash('sha256')
+      .update([...q.weights, draft].map((p) => p.sha256).join(','))
+      .digest('hex') !== layout.weights_sha256
+  )
+    return 'unavailable'
+  return 'ds41-r2'
 }
 
 function contextPlan(
@@ -96,13 +160,9 @@ function contextPlan(
     }
   }
   if (quant.runtime === 'maya-ds4') {
-    // Most experts and Engram are file-backed. The worker validates larger explicit windows.
-    const recommendedCtx = Math.min(
-      quant.context_length,
-      device.memoryBytes >= 24 * 2 ** 30 && freemem() >= 8 * 2 ** 30 ? 8192 : 4096
-    )
+    // R2 reports its allocation at READY. Maya can grow up to the model limit.
     return {
-      recommendedCtx,
+      recommendedCtx: quant.context_length,
       maxCtx: quant.context_length,
       trainedCtx: quant.context_length,
       basis: 'gpu' as const,
@@ -169,21 +229,85 @@ export function wireAtomicEngine(o: Options) {
     return sets[0]
   }
 
+  // Coalesce Hub and Pi discovery for the same installed binary. A load
+  // always probes independently so cancellation cannot affect other callers.
+  let cached: { key: string; result: Promise<R2Support> } | undefined
+  async function r2Support(
+    build: Build,
+    v: AtomicVariant,
+    device: StrataHostFacts['devices'][number],
+    candidates: AtomicQuant[],
+    signal?: AbortSignal
+  ): Promise<R2Support> {
+    signal?.throwIfAborted()
+    const profile = v.deepseek_r2
+    if (
+      !profile ||
+      !v.target.endsWith('-cuda13') ||
+      !(Number(device.architecture?.match(/^sm_(\d+)/)?.[1]) >= 75) ||
+      !(Number(device.driverVersion?.split('.')[0]) >= 580) ||
+      !candidates.some((q) => r2Layout(profile, q.model_id))
+    )
+      return { info: false, quants: [] }
+    const extra = candidates.some((q) => !requiresR2(q.model_id) && r2Layout(profile, q.model_id))
+    const exe = join(build.dir, v.executable)
+    const file = await stat(exe, { bigint: true }).catch(() => undefined)
+    signal?.throwIfAborted()
+    const identity = file && [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':')
+    const key = JSON.stringify([
+      exe,
+      build.tag,
+      build.installed_at_ms,
+      v.engine.sha256,
+      identity,
+      profile.worker,
+      extra,
+    ])
+    if (!signal && cached?.key === key) return cached.result
+    const probe = async (): Promise<R2Support> => {
+      let info = false
+      try {
+        const marker = await (o.probeDeepSeek ?? probeDeepSeek)(exe, o.platform, o.env, signal)
+        signal?.throwIfAborted()
+        if (marker === undefined) return { info: false, quants: [] }
+        if (marker !== profile.worker) return { info: false }
+        info = true
+        const quants = extra
+          ? await (o.probeDeepSeekQuants ?? probeDeepSeekQuants)(exe, o.platform, o.env, signal)
+          : []
+        signal?.throwIfAborted()
+        return { info, quants }
+      } catch {
+        signal?.throwIfAborted()
+        return { info }
+      }
+    }
+    const result = probe()
+    if (!signal) cached = { key, result }
+    const support = await result
+    // Only successful replies (including an explicit unsupported flag) are stable.
+    if (support.quants && signal) cached = { key, result }
+    if (!support.quants && cached?.key === key) cached = undefined
+    return support
+  }
+
   async function describe(
     v: AtomicVariant,
     entry: ModelEntry,
+    q: AtomicQuant,
+    route: Route,
     device: StrataHostFacts['devices'][number],
     mtp: boolean,
     signal?: AbortSignal
   ) {
-    const q = quantFor(v, entry)
-    if (!q || entry.yml.embedding) return
+    if (entry.yml.embedding) return
+    const r2Only = route !== 'legacy'
     const { modelPath, mmprojPath } = registry.resolvePaths(entry.yml)
     const shards = ggufShardSetPaths(modelPath)
     const maya = q.runtime === 'maya-ds4'
     const inputs: MayaInputs = { weights: shards, engram: [] }
     if (maya) {
-      if (!v.maya_executable) return
+      if (!r2Only && !v.maya_executable) return
       const dir = dirname(modelPath)
       for (const pin of q.engram ?? []) {
         const path = join(dir, pin.name)
@@ -195,7 +319,7 @@ export function wireAtomicEngine(o: Options) {
         shards.splice(q.weights.length)
       const projector = q.projectors?.[0],
         draft = q.dspark?.[0]
-      if (projector) {
+      if (!r2Only && projector) {
         const path = mmprojPath ?? join(dir, projector.name)
         if (await matchesFile(path, projector, entry.yml.mmproj_sha256)) inputs.mmproj = path
       }
@@ -205,14 +329,21 @@ export function wireAtomicEngine(o: Options) {
       }
     }
     const recorded = entry.yml.model_sha256?.toLowerCase()
-    const layouts = weightSets(q).filter((set) => !recorded || set[0]?.sha256 === recorded)
+    const layouts = (r2Only ? [q.weights] : weightSets(q)).filter(
+      (set) => !recorded || set[0]?.sha256 === recorded
+    )
     // Auto presets depend on the exact weights, including for imported files.
-    const verify = q.alternativeWeights || q.runtime === 'nemochonk' || q.runtime === 'muse-glimmer'
+    const verify =
+      (!r2Only && q.alternativeWeights) || q.runtime === 'nemochonk' || q.runtime === 'muse-glimmer'
     const weights = await matchFiles(layouts, shards, verify ? signal : undefined)
     if (!weights) return
+    const runtime = route === 'legacy' ? q.runtime : route === 'ds41-r2' ? route : undefined
     return {
-      ...(q.runtime ? { runtime: q.runtime } : {}),
+      ...(runtime ? { runtime } : {}),
+      ...(route === 'ds41-r2' ? { r2Available: true } : {}),
       ...(maya ? { inputs } : {}),
+
+      quant: q,
       id: entry.id,
       name: entry.yml.name,
       path: shards[0]!,
@@ -249,16 +380,35 @@ export function wireAtomicEngine(o: Options) {
       ? [await registry.find(id as string)].filter((e) => e !== undefined)
       : await registry.listChatModels()
     const mtp = o.settings().mtp !== false
-    const rows = await Promise.all(entries.map((e) => describe(v, e, device, mtp)))
+    const support = await r2Support(b, v, device, v.quants)
+    const routes = new Map(v.quants.map((q) => [q, routeFor(v, q, support)]))
+    const rows = await Promise.all(
+      entries.map((e) => {
+        const q = quantFor(v, e)
+        return q && describe(v, e, q, routes.get(q)!, device, mtp)
+      })
+    )
     return {
       supported_host,
-      quants: v.quants.map((q) => q.model_id),
+      quants: v.quants.filter((q) => routes.get(q) !== 'unavailable').map((q) => q.model_id),
       models: rows
         .filter((m) => m !== undefined)
         .map((model) => {
-          const { inputs: _, ...visible } = model
-          const activeContextLength = runtime.routePolicy(model.id)?.contextLength
-          return activeContextLength ? { ...visible, activeContextLength } : visible
+          const { inputs: _, quant: _quant, ...visible } = model
+          const active = runtime.routePolicy(model.id)
+          if (!active?.contextLength) return visible
+          // A catalog or build can change while a previous session is still serving.
+          if (active.deepseekRuntime === 'ds41-r2') visible.r2Available = true
+          else if (active.deepseekRuntime === 'maya-ds4') delete visible.r2Available
+          return {
+            ...visible,
+            activeContextLength: active.contextLength,
+            ...(active.r2ContextLength ? { r2ContextLength: active.r2ContextLength } : {}),
+            ...(active.deepseekRuntime ? { runtime: active.deepseekRuntime } : {}),
+            ...(active.deepseekRuntime
+              ? { contextPlan: { ...visible.contextPlan, recommendedCtx: active.contextLength } }
+              : {}),
+          }
         }),
     }
   }
@@ -274,17 +424,32 @@ export function wireAtomicEngine(o: Options) {
           'BINARY_NOT_FOUND',
           'Install a compatible Atomic Engine release before loading the model.'
         )
-      const device = atomicDevice(v, await o.facts())
+      const host = await o.facts()
+      const device = atomicDevice(v, host)
       if (!device) return incompatible('The installed Atomic Engine build does not support this device.')
       const settings = { ...o.settings(), ...opts.overrides }
-      for (const key of ['dspark', 'vision', 'download_dflash2'])
+      for (const key of [
+        'dspark',
+        'vision',
+        'download_dflash2',
+        'prefer_r2',
+        'download_dspark',
+        'r2_offline',
+      ])
         if (settings[key] !== undefined && typeof settings[key] !== 'boolean')
           throw new AtomicCoreError('INVALID_ARGUMENT', 'Expected a boolean for ' + key + '.')
       const requested = parseMayaSettings(opts.overrides ?? {}, true)
       if (!settings.dspark && (requested.dspark_conf !== undefined || requested.dspark_vram !== undefined))
         throw new AtomicCoreError('INVALID_ARGUMENT', 'DSpark tuning requires DSpark to be enabled.')
       const entry = await registry.get(modelId)
-      const model = await describe(v, entry, device, settings.mtp !== false, signal)
+      const q = quantFor(v, entry)
+      if (!q) return incompatible('The GGUF files do not match a supported Atomic Engine quantization.')
+      const route = routeFor(v, q, await r2Support(build, v, device, [q], signal))
+      if (route === 'unavailable')
+        return incompatible(
+          'DeepSeek 1214 requires an R2-capable atomic-engine CUDA build and matching catalog. Update the engine and catalog.'
+        )
+      const model = await describe(v, entry, q, route, device, settings.mtp !== false, signal)
       signal.throwIfAborted()
       if (!model) return incompatible('The GGUF files do not match a supported Atomic Engine quantization.')
       const nano = model.runtime === 'nemochonk'
@@ -309,25 +474,96 @@ export function wireAtomicEngine(o: Options) {
         throw new AtomicCoreError('INVALID_ARGUMENT', 'Invalid Atomic Engine context or timeout.')
       if (opts.overrides?.mtp === true && !model.capabilities.mtp)
         return incompatible('This quantization does not support MTP on the selected build.')
-      if (settings.dspark === true && !model.inputs?.dspark)
-        return incompatible('A pinned DSpark GGUF is required.')
-      if (settings.vision === true && !model.inputs?.mmproj)
+      if (settings.dspark === true && !model.inputs) return incompatible('A pinned DSpark GGUF is required.')
+      const r2Only = model.runtime === 'ds41-r2'
+      if (!r2Only && settings.vision === true && !model.inputs?.mmproj)
         return incompatible('A pinned DeepSeek projector is required.')
-      const maya = model.inputs
-      let launchEnv = o.env
-      let args: string[]
-      let exe = join(build.dir, v.executable)
-      let worker: MayaWorker | undefined
-      if (maya) {
-        const tuning = mayaLaunchOptions(parseMayaSettings(settings), settings.dspark === true)
-        launchEnv = { ...o.env, ...tuning.env }
-        exe = join(build.dir, v.maya_executable!)
-        if (settings.dspark !== true) delete maya.dspark
+      const inputs = model.inputs
+      const create =
+        o.native ?? ((...args: ConstructorParameters<typeof AtomicProcess>) => new AtomicProcess(...args))
+      let native: AtomicProcess | DeepSeekAuto
+      if (r2Only) {
+        const quant = model.quant
+        if (!inputs) return incompatible('Missing R2 model inputs.')
+        if (
+          opts.overrides?.prefer_r2 === false ||
+          opts.overrides?.dspark === false ||
+          opts.overrides?.vision === true ||
+          Object.keys(requested).length
+        )
+          return incompatible(
+            'DeepSeek 1214 requires R2 with DSpark and text input. Maya options are unsupported.'
+          )
+        if (context < r2Context.min || context > r2Context.max)
+          throw new AtomicCoreError('INVALID_ARGUMENT', 'R2 context must be between 16 and 1048576 tokens.')
+        const warn = (message: string) => o.log?.('warn', message)
+        const r2 = await prepareDeepSeekR2(
+          {
+            layout: o.layout,
+            device,
+            entry,
+            modelPath: model.path,
+            quant,
+            variant: v,
+            buildDir: build.dir,
+            signal,
+            ...(opts.proxy ? { proxy: opts.proxy } : {}),
+            downloader: settings.r2_offline === true ? undefined : o.downloader,
+            matches: async (path, pin) => !!(await matchFiles([[pin]], [path], signal)),
+            warn,
+          },
+          inputs.weights,
+          inputs.dspark,
+          settings.download_dspark === true,
+          o.env
+        ).catch((cause: unknown) => {
+          signal.throwIfAborted()
+          if (cause instanceof AtomicCoreError) throw cause
+          throw new AtomicCoreError(
+            'MODEL_LOAD_FAILED',
+            'R2 preparation failed.',
+            cause instanceof Error ? cause.message : String(cause),
+            { cause }
+          )
+        })
+        signal.throwIfAborted()
+        if (!r2)
+          return incompatible(
+            'DeepSeek 1214 requires DSpark. Install the matching draft or enable the DSpark download in atomic-engine settings.'
+          )
+        const args = configured ? [...r2.args, '--max-context', String(configured)] : r2.args
+        const first = create(
+          r2.binary,
+          args,
+          configured || { cap: context },
+          o.platform,
+          r2.env,
+          device.ordinal
+        )
+        native = new DeepSeekAuto(first)
+      } else if (inputs) {
+        const maya = inputs
+        if (settings.dspark === true && !maya.dspark) return incompatible('A pinned DSpark GGUF is required.')
         if (settings.vision === false) delete maya.mmproj
         model.capabilities.vision = !!maya.mmproj
-        const root = join(o.layout.provider('atomic-engine').cacheDir!, 'maya-ds4')
-        const cwd = await prepareMayaPack(maya, root, exe, v.engine.sha256, o.platform, o.env, signal).catch(
-          (cause: unknown) => {
+        const initialMaya =
+          configured ||
+          Math.min(context, device.memoryBytes >= 24 * 2 ** 30 && freemem() >= 8 * 2 ** 30 ? 8192 : 4096)
+        const prepareMaya = async (context: number, signal: AbortSignal) => {
+          const tuning = mayaLaunchOptions(parseMayaSettings(settings), settings.dspark === true)
+          const launchEnv = { ...o.env, ...tuning.env }
+          const exe = join(build.dir, v.maya_executable!)
+          if (settings.dspark !== true) delete maya.dspark
+          const root = join(o.layout.provider('atomic-engine').cacheDir!, 'maya-ds4')
+          const cwd = await prepareMayaPack(
+            maya,
+            root,
+            exe,
+            v.engine.sha256,
+            o.platform,
+            o.env,
+            signal
+          ).catch((cause: unknown) => {
             signal.throwIfAborted()
             throw new AtomicCoreError(
               'MODEL_LOAD_FAILED',
@@ -335,34 +571,45 @@ export function wireAtomicEngine(o: Options) {
               cause instanceof Error ? cause.message : String(cause),
               { cause }
             )
+          })
+          const worker: MayaWorker = {
+            exe,
+            cwd,
+            dspark: !!maya.dspark,
+            vision: !!maya.mmproj,
+            env: await nativeLibraryEnv(exe, o.platform, o.env),
+            log: (message: string) => o.log?.('info', message),
           }
-        )
-        worker = {
-          exe,
-          cwd,
-          dspark: !!maya.dspark,
-          vision: !!maya.mmproj,
-          env: await nativeLibraryEnv(exe, o.platform, o.env),
-          log: (message: string) => o.log?.('info', message),
+          const args = [
+            '--pack',
+            '.',
+            '--serve',
+            '--eos',
+            '1',
+            '--profile-readonly',
+            '--mmap-experts',
+            'on',
+            '--max-context',
+            String(context),
+            '--dspark',
+            worker.dspark ? 'on' : 'none',
+            '--vision',
+            worker.vision ? 'on' : 'off',
+            ...tuning.args,
+          ]
+
+          return { native: create(exe, args, context, o.platform, launchEnv, device.ordinal, worker), worker }
         }
-        args = [
-          '--pack',
-          '.',
-          '--serve',
-          '--eos',
-          '1',
-          '--profile-readonly',
-          '--mmap-experts',
-          'on',
-          '--max-context',
-          String(context),
-          '--dspark',
-          worker.dspark ? 'on' : 'none',
-          '--vision',
-          worker.vision ? 'on' : 'off',
-          ...tuning.args,
-        ]
+        const result = await prepareMaya(initialMaya, signal)
+        native = new DeepSeekAuto(result.native, {
+          worker: result.worker,
+          prepare: prepareMaya,
+          capacity: context,
+        })
       } else {
+        const exe = join(build.dir, v.executable)
+        let args: string[]
+        let launchEnv = o.env
         if (Object.keys(requested).length)
           throw new AtomicCoreError('INVALID_ARGUMENT', 'Maya tuning requires a DeepSeek model.')
         if (nano || muse) {
@@ -372,7 +619,7 @@ export function wireAtomicEngine(o: Options) {
             entry,
             modelPath: model.path,
             variant: v,
-            quant: quantFor(v, entry)!,
+            quant: model.quant,
             buildDir: build.dir,
             signal,
             ...(opts.proxy ? { proxy: opts.proxy } : {}),
@@ -426,17 +673,18 @@ export function wireAtomicEngine(o: Options) {
             else o.log?.('warn', 'DFlash2 missing or invalid. Auto 3 will use native decoding or MTP.')
           }
         }
+
+        native = create(
+          exe,
+          args,
+          negotiate ? { cap: context } : context,
+          o.platform,
+          launchEnv,
+          device.ordinal
+        )
       }
-      const native = (o.native ?? ((...args) => new AtomicProcess(...args)))(
-        exe,
-        args,
-        negotiate ? { cap: context } : context,
-        o.platform,
-        launchEnv,
-        device.ordinal,
-        ...(worker ? ([worker] as const) : ([] as const))
-      )
-      const tokenizer = await QwenTokenizer.load(model.path, !!maya, nano, muse)
+      const auto = native instanceof DeepSeekAuto ? native : undefined
+      const tokenizer = await QwenTokenizer.load(model.path, !!inputs, nano, muse)
       return {
         build: build.dir,
         gpuId: device.id,
@@ -444,14 +692,21 @@ export function wireAtomicEngine(o: Options) {
         timeoutMs: timeout * 1000,
         owner: native,
         policy: {
+          get deepseekRuntime() {
+            return auto?.runtime
+          },
+          get r2ContextLength() {
+            return auto?.runtime === 'ds41-r2' ? auto.contextLength : undefined
+          },
           routes: [
             { method: 'GET', path: '/v1/models' },
+            ...(auto ? [{ method: 'POST', path: '/tokenize' }] : []),
             { method: 'POST', path: '/v1/chat/completions' },
           ],
           tools: model.capabilities.tools,
           structuredOutput: false,
           get contextLength() {
-            return negotiate ? native.contextLength : context
+            return auto?.capacity ?? (negotiate ? native.contextLength : context)
           },
           mapError: contextLengthExceededError,
         },
@@ -460,10 +715,11 @@ export function wireAtomicEngine(o: Options) {
             native,
             tokenizer,
             modelId,
-            negotiate ? native.contextLength : context,
+            auto?.capacity ?? (negotiate ? native.contextLength : context),
             model.capabilities,
             o.trustedHosts,
-            worker
+            undefined,
+            auto
           ),
       }
     },

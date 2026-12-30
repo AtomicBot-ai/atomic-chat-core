@@ -6,7 +6,7 @@
  * name this app stores a downloaded shard under (`.../Model-00002-of-00003/model.gguf`).
  */
 
-const GGUF_SHARD_RE = /-(\d{5})-of-(\d{5})(?=\.gguf$|\/|$)/gi
+const GGUF_SHARD_RE = /-(\d{5})-of-(\d{5})(?=\.gguf$|[\\/]|$)/gi
 
 export interface GgufShardRef {
   /** 1-based position in the set. */

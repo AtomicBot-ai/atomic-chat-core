@@ -91,6 +91,9 @@ async function chatTokenizeCount(
     model: target.modelId,
     messages: textOnlyMessages(request.messages),
     ...(request.tools && request.tools.length > 0 ? { tools: [...request.tools] } : {}),
+    ...(target.policy?.deepseekRuntime && request.chat_template_kwargs
+      ? { chat_template_kwargs: request.chat_template_kwargs }
+      : {}),
     add_generation_prompt: true,
   }
   const answer = (await postJson(target, '/tokenize', body, deps)) as { count?: unknown }

@@ -28,7 +28,7 @@ export interface StrataRuntimeLaunch {
   modelPath: string
   logPath?: string
   timeoutMs: number
-  owner: Pick<StrataOwnedControl, 'start' | 'status' | 'stop'>
+  owner: Pick<StrataOwnedControl, 'start' | 'status' | 'stop'> & { readonly pid?: number | undefined }
   httpHealthFailure?(status: StrataControlStatus, signal: AbortSignal): Promise<string | undefined>
   expose(): Promise<Endpoint>
   policy?: SessionRoutePolicy
@@ -53,6 +53,7 @@ interface Options {
   monitorPollMs?: number
 }
 interface Held {
+  overrides?: LocalLoadOptions['overrides']
   launch: StrataRuntimeLaunch
   occupancy: GpuOccupancy
   endpoint?: Endpoint
@@ -219,7 +220,11 @@ export class StrataRuntime implements LocalRuntime {
         auxiliary: false,
         state: 'loading',
       }
-      const active: Held = { launch, occupancy }
+      const active: Held = {
+        launch,
+        occupancy,
+        ...(this.options.provider === 'atomic-engine' ? { overrides: { ...opts.overrides } } : {}),
+      }
       const hold = () => {
         row = active
         this.held.set(modelId, active)
@@ -247,7 +252,9 @@ export class StrataRuntime implements LocalRuntime {
             active.endpoint = await launch.expose()
             startup.throwIfAborted()
             const session: SessionInfo = {
-              pid: status.hostPid,
+              get pid() {
+                return launch.owner.pid ?? status.hostPid!
+              },
               port: active.endpoint.port,
               api_key: active.endpoint.apiKey,
               generation,
@@ -413,10 +420,13 @@ export class StrataRuntime implements LocalRuntime {
 
   async recreateSession(modelId: string) {
     if (!this.findSession(modelId)) return { ok: false as const, reason: 'not-loaded' as const }
+    const overrides = this.held.get(modelId)?.overrides
     if (!(await this.unload(modelId)).success) throw busy(this.name)
     // Recreate has no request proxy or load cancellation handle. Only reuse local drafts.
     const options =
-      this.options.provider === 'atomic-engine' ? { overrides: { download_dflash2: false } } : {}
+      this.options.provider === 'atomic-engine'
+        ? { overrides: { ...overrides, download_dflash2: false, download_dspark: false, r2_offline: true } }
+        : {}
     return { ok: true as const, session: await this.load(modelId, options) }
   }
 

@@ -8,6 +8,10 @@ import {
   atomicDevice,
   atomicEngineDescriptor as descriptor,
   parseAtomicManifest,
+  r2AdditionalWeights,
+  r2Layout,
+  r2ModelId,
+  r2Uncensored,
 } from './atomic-engine.js'
 import type { EngineContext, BuildRecordInfo } from './engines.js'
 import type { StrataHostFacts } from '../runtime/strata/index.js'
@@ -146,6 +150,106 @@ it('allows a second qualified GGUF model from the manifest', () => {
     parseAtomicManifest({ schema_version: 1, releases: [{ ...release, variants: [next] }] }).releases[0]
       ?.variants[0]?.quants
   ).toContainEqual(quant)
+})
+
+const r2 = {
+  worker: 'DS41_POLY 1 B40 VERIFY_SWAP' as const,
+  micro_revision: '931c0558b3d0e441276e4f3b8ae09a1ed9370cf8',
+  model_id: 'AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS',
+  micro: {
+    name: 'micro1214-59d18299467d.bin',
+    size: 583356,
+    sha256: '59d18299467d1a79f02b4c857a66101bbc2be816a7cee8ab4191d318d0196934',
+  },
+  draft_revision: '9186e7a54f02a25b8853b21ce8af438806eaf36f',
+}
+
+it('DeepSeek R2 accepts only the pinned shared worker profile and keeps it out of release records', () => {
+  const base = parseAtomicManifest(fixture)
+  const parse = (deepseek_r2: unknown) => parseAtomicManifest({ ...fixture, deepseek_r2 })
+  expect(parse(r2)).toEqual({ ...base, deepseek_r2: r2 })
+  const both = { ...r2, uncensored: r2Uncensored }
+  expect(parse(both).deepseek_r2).toEqual(both)
+  const extended = { ...both, additional_weights: r2AdditionalWeights }
+  expect(parse(extended)).toEqual({ ...base, deepseek_r2: extended })
+  const disabled = { ...r2Uncensored, micro: false } as const
+  for (const profile of [both, extended]) {
+    const legacyProfile = { ...profile, uncensored: disabled }
+    expect(parse(legacyProfile).deepseek_r2).toEqual(legacyProfile)
+    expect(r2Layout(parse(legacyProfile).deepseek_r2, disabled.model_id)?.micro).toBe(false)
+    expect(r2Layout(parse(legacyProfile).deepseek_r2, r2ModelId)?.micro).toBe(true)
+  }
+  const current = r2Uncensored.model_id.replace('IQ2_XXS', 'v2-IQ2_XS')
+  const legacy = current.replace('-v2-', '-')
+  const partial = { ...r2AdditionalWeights }
+  delete partial[current]
+  for (const additional_weights of [
+    partial,
+    { ...partial, [legacy]: r2AdditionalWeights[current] },
+    { ...r2AdditionalWeights, [current]: '0'.repeat(64) },
+    { ...r2AdditionalWeights, [r2ModelId]: r2AdditionalWeights[current] },
+    null,
+  ])
+    expect(parse({ ...both, additional_weights })).toEqual(base)
+  expect(parse({ ...r2, additional_weights: r2AdditionalWeights })).toEqual(base)
+  for (const change of [
+    { micro: 'true' },
+    { micro: null },
+    { weights_sha256: 'f'.repeat(64) },
+    { model_id: r2.model_id },
+  ]) {
+    expect(parse({ ...r2, uncensored: { ...r2Uncensored, ...change } })).toEqual(base)
+  }
+  for (const change of [
+    { worker: 'DS41_POLY 2' },
+    { micro_revision: 'f'.repeat(40) },
+    { model_id: r2.model_id + '-other' },
+    { archive: { sha256: '0'.repeat(64) } },
+    { micro: { ...r2.micro, size: r2.micro.size + 1 } },
+    { draft_revision: 'f'.repeat(40) },
+    { args: ['--serve'] },
+  ])
+    expect(parse({ ...r2, ...change })).toEqual(base)
+  expect(() =>
+    parseAtomicManifest({
+      ...fixture,
+      releases: [{ ...release, variants: [{ ...variant, deepseek_r2: r2 }] }],
+    })
+  ).toThrow(/variant/)
+})
+
+it('DeepSeek R2 resolves only the pinned catalog IDs present in each profile', () => {
+  const both = { ...r2, uncensored: r2Uncensored }
+  const expanded = { ...both, additional_weights: r2AdditionalWeights }
+  expect(Object.keys(r2AdditionalWeights)).toHaveLength(6)
+  for (const uncensored of [false, true]) {
+    const original = uncensored ? r2Uncensored.model_id : r2ModelId
+    const model_repo = original.replace('IQ2_XXS', 'GGUF')
+    for (const quant of ['IQ2_XXS', 'IQ1_M', 'IQ2_XS', 'Q2_K-Fast']) {
+      const v2 = uncensored && (quant === 'IQ2_XS' || quant === 'Q2_K-Fast')
+      const id = original.replace('IQ2_XXS', (v2 ? 'v2-' : '') + quant)
+      const expected = {
+        model_repo,
+        quant,
+        uncensored,
+        micro: true,
+        weights_sha256:
+          id === r2ModelId
+            ? '9904b1d5f067bd85f147feadf16423c0685f72f5f1094ed52fd4e4d7c806a008'
+            : id === r2Uncensored.model_id
+              ? r2Uncensored.weights_sha256
+              : r2AdditionalWeights[id],
+      }
+      expect(r2Layout(undefined, id)).toBeUndefined()
+      expect(r2Layout(r2, id)).toEqual(id === r2ModelId ? expected : undefined)
+      expect(r2Layout(both, id)).toEqual(id === original ? expected : undefined)
+      expect(r2Layout(expanded, id)).toEqual(expected)
+      if (v2) expect(r2Layout(expanded, id.replace('-v2-', '-'))).toBeUndefined()
+    }
+  }
+  const id = r2ModelId.replace('IQ2_XXS', 'IQ1_M')
+  expect(r2Layout({ ...expanded, additional_weights: { [id]: '0'.repeat(64) } }, id)).toBeUndefined()
+  expect(r2Layout(expanded, 'constructor')).toBeUndefined()
 })
 
 it('keeps extra quants separate from the immutable release and rejects ambiguous or invalid pins', () => {

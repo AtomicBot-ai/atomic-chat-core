@@ -155,10 +155,11 @@ export class RequestCompaction {
     if (window === undefined || !(window > 0)) return undefined
     const reserve = answerReserve(this.body, window)
     const bound = promptTokenBound(request)
-    if (bound !== undefined && bound + reserve <= window * CONTEXT_FIT_RATIO) return undefined
+    const limit = this.target.policy?.deepseekRuntime ? window : window * CONTEXT_FIT_RATIO
+    if (bound !== undefined && bound + reserve <= limit) return undefined
     const count = await this.deps.compactor.count(this.target, request)
     const neededTokens = count.tokens + reserve
-    if (neededTokens <= window * CONTEXT_FIT_RATIO) return undefined
+    if (neededTokens <= limit) return undefined
     const resize = contextResizeMode(this.target.provider)
     const maxWindowTokens = resize === 'reload' ? await this.deps.maxWindow?.() : undefined
     const action = decideOverflowAction({ resize, neededTokens, windowTokens: window, maxWindowTokens })

@@ -116,6 +116,19 @@ describe('RequestCompaction', () => {
     return { engine, compactor, compaction }
   }
 
+  it('uses the entire DeepSeek session window before compacting an API request', async () => {
+    const target: CompactionTarget = {
+      ...llama,
+      provider: 'atomic-engine',
+      policy: { deepseekRuntime: 'ds41-r2', routes: [] },
+    }
+    const body = { messages: turns(20), max_tokens: 100 }
+    const { tokens } = await setup(target, body).compactor.count(target, body)
+    const { compaction, engine } = setup(target, body, tokens + 100)
+    expect(await compaction.beforeSend()).toBeUndefined()
+    expect(engine.summaryPrompts).toEqual([])
+  })
+
   it('asks nothing for a request whose bytes already fit, nor without a known window', async () => {
     const small = setup(llama, { model: 'demo', messages: turns(3, 10) }, 8192)
     expect(await small.compaction.beforeSend()).toBeUndefined()

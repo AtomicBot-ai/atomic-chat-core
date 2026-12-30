@@ -20,6 +20,7 @@ import {
   type Delta,
 } from '../shared/index.js'
 import type { AtomicProcess, AtomicSampling } from './process.js'
+import { defaultCompletionTokens, type DeepSeekAuto } from './deepseek-auto.js'
 import { mayaPrompt, mayaToolCalls, dsml } from './maya-prompt.js'
 import { mayaPictures, type MayaWorker } from './maya-image.js'
 import { nanoPrompt } from './nano-prompt.js'
@@ -44,6 +45,10 @@ function textGeneration(body: Record<string, unknown>, context: number) {
   const legacy = limit('max_tokens')
   const max = completion || legacy || 0
 
+  return { ...body, max_completion_tokens: max > 0 ? max : context }
+}
+
+function samplingFilters(body: Record<string, unknown>) {
   function parameter(key: string, alias?: string) {
     const raw = body[key] ?? (alias ? body[alias] : undefined)
     if (raw == null) return
@@ -79,7 +84,7 @@ function textGeneration(body: Record<string, unknown>, context: number) {
   // The native default window is zero, which would disable all penalties.
   if (sampler.penaltyRepeat !== undefined || frequency || presence)
     sampler.penaltyLastN = window && window > 0 ? window : 64
-  return { request: { ...body, max_completion_tokens: max > 0 ? max : context }, sampler }
+  return sampler
 }
 
 export async function exposeAtomicEngine(
@@ -89,7 +94,8 @@ export async function exposeAtomicEngine(
   context: number,
   caps: StrataCapabilities,
   trustedHosts: string[],
-  maya?: MayaWorker
+  maya?: MayaWorker,
+  auto?: DeepSeekAuto
 ) {
   const apiKey = generateGatewayKey()
   const lock = new FifoLock()
@@ -105,35 +111,79 @@ export async function exposeAtomicEngine(
       if (path === '/v1/models' && req.method === 'GET')
         return sendJson(res, 200, {
           object: 'list',
-          data: [{ id: model, object: 'model', owned_by: 'atomic-engine', context_length: context }],
+          data: [
+            {
+              id: model,
+              object: 'model',
+              owned_by: 'atomic-engine',
+              context_length: auto?.capacity ?? context,
+            },
+          ],
         })
-      if (path !== '/v1/chat/completions' || req.method !== 'POST')
+      const count = auto && path === '/tokenize'
+      if ((!count && path !== '/v1/chat/completions') || req.method !== 'POST')
         throw notServed(req.method ?? 'GET', path ?? '/', 'Atomic Engine')
       const body = await readJsonBody(req)
       if (isRecord(body) && body.model !== undefined && body.model !== model)
         throw invalidRequest('Unknown Atomic Engine session model.', 'model')
+      // Measurement uses the same template and vocabulary without touching the GPU.
+      if (count) return sendJson(res, 200, { count: mayaPrompt(body, caps, tokenizer).ids.length })
       await lock.run(async () => {
         if (shutdown.signal.aborted || requestAborted(req, res)) return
-        const prompt = maya
-          ? mayaPrompt
-          : tokenizer.nano
-            ? nanoPrompt
-            : tokenizer.muse
-              ? musePrompt
-              : qwenPrompt
-        const generation =
-          (tokenizer.muse || tokenizer.nano) && isRecord(body) ? textGeneration(body, context) : undefined
-        const rendered = prompt(generation?.request ?? body, caps, tokenizer)
+        const prompt =
+          maya || auto ? mayaPrompt : tokenizer.nano ? nanoPrompt : tokenizer.muse ? musePrompt : qwenPrompt
+        const request =
+          (tokenizer.muse || tokenizer.nano) && isRecord(body) ? textGeneration(body, context) : body
+        const filters =
+          (tokenizer.muse || tokenizer.nano || auto || maya) && isRecord(body) ? samplingFilters(body) : {}
+        const rendered = prompt(request, caps, tokenizer)
         const { chat, ids, thinking } = rendered
         const abort = new AbortController()
         const signal = AbortSignal.any([abort.signal, shutdown.signal])
         const onClose = () => abort.abort()
         res.once('close', onClose)
+        // Bun does not always emit close before the first response byte. A worker
+        // replacement and image preparation can both precede that first byte.
+        const watch = setInterval(() => {
+          if (!res.writableFinished && requestAborted(req, res)) abort.abort()
+        }, 50)
         let pictures: Awaited<ReturnType<typeof mayaPictures>>
         try {
-          if (maya && chat.images.length)
-            pictures = await mayaPictures(maya, ids, chat.images, context, signal)
-          const max = Math.min(chat.maxTokens ?? 2048, context - ids.length)
+          if (
+            auto &&
+            chat.images.some(
+              ({ mime, base64 }) => !['image/png', 'image/jpeg'].includes(mime) || base64.length > 22369624
+            )
+          )
+            throw invalidRequest('Expected a PNG or JPEG up to 16 MiB.', 'messages')
+          // R2 uses the remaining window for an absent or non-positive limit.
+          const limit = auto && isRecord(body) ? (body.max_completion_tokens ?? body.max_tokens) : undefined
+          const unlimited = typeof limit === 'number' && limit <= 0
+          const requested = unlimited ? undefined : chat.maxTokens
+          const prepareImages = async (active: MayaWorker, window: number) => {
+            if (!active.vision) throw invalidRequest('This model does not take image input.', 'messages')
+            pictures = await mayaPictures(active, ids, chat.images, window, signal)
+            signal.throwIfAborted()
+            if (ids.length >= window)
+              throw new OpenAiRequestError(
+                400,
+                'Prompt exceeds the Atomic Engine context window.',
+                'messages',
+                'invalid_request_error',
+                'context_length_exceeded'
+              )
+          }
+          if (auto && isRecord(body))
+            await auto.select(body, ids, chat.images.length, requested, prepareImages)
+          else if (maya && chat.images.length) await prepareImages(maya, context)
+          if (signal.aborted || requestAborted(req, res)) return
+          const window = auto?.contextLength ?? context
+          const r2 = auto?.runtime === 'ds41-r2'
+          const available = window - ids.length - (r2 ? 8 : 0)
+          const max = Math.min(
+            requested ?? (r2 || unlimited ? available : defaultCompletionTokens),
+            available
+          )
           if (max <= 0)
             throw new OpenAiRequestError(
               400,
@@ -155,10 +205,10 @@ export async function exposeAtomicEngine(
                     chat.stop,
                     !!chat.tools,
                     undefined,
-                    (b) => (maya ? mayaToolCalls : qwenToolCall)(b, chat.tools ?? []),
-                    maya ? dsml : undefined
+                    (b) => (maya || auto ? mayaToolCalls : qwenToolCall)(b, chat.tools ?? []),
+                    maya || auto ? dsml : undefined
                   )
-          if (thinking) parser.add('<think>')
+          if (thinking && !r2) parser.add('<think>')
           const framer = sseFramer('chatcmpl-' + randomUUID(), Math.floor(Date.now() / 1000), model)
           const open = () => {
             if (res.headersSent) return
@@ -171,58 +221,67 @@ export async function exposeAtomicEngine(
               for (const d of ds) res.write(framer.delta(d))
             }
           }
-          const stop = () => {
-            if (!res.writableFinished) abort.abort()
+          // DS41's reasoning boundary is a token ID. Quoted </think> and
+          // tool markup inside reasoning must never enter the reply parser.
+          let reasoning = ''
+          let inReasoning = r2 && thinking
+          const add = (text: string) => {
+            if (!text || parser.stopped) return
+            if (inReasoning) {
+              if (!chat.stream) reasoning += text
+              write([{ reasoning_content: text }])
+            } else write(parser.add(text))
           }
-
-          const watch = setInterval(() => {
-            if (requestAborted(req, res)) stop()
-          }, 50)
           const decoder = new TextDecoder()
-          try {
-            const result = await engine.generate(
-              ids,
-              max,
-              generation ? { ...chat.sampler, ...generation.sampler } : chat.sampler,
-              signal,
-              (id) => {
-                const marker = tokenizer.muse ? tokenizer.museControl(id) : tokenizer.nanoControl(id)
-                if (marker && (parser instanceof NanoReplyParser || parser instanceof MuseReplyParser)) {
-                  const tail = decoder.decode()
-                  if (tail) write(parser.add(tail))
-                  write(parser.control(marker))
-                } else {
-                  const text = decoder.decode(tokenizer.decode(id), { stream: true })
-                  if (text) write(parser.add(text))
-                }
-                if (parser.stopped) abort.abort()
-              },
-              pictures?.file
-            )
-            if (res.destroyed || shutdown.signal.aborted) return
-            const tail = decoder.decode()
-            if (tail) write(parser.add(tail))
-            write(parser.flush(result.reason === 'stop'))
-            const usage = {
-              prompt_tokens: ids.length,
-              completion_tokens: result.count,
-              total_tokens: ids.length + result.count,
-            }
-            const finish = parser.finish(
-              !parser.stopped && ['length', 'context', 'context_length'].includes(result.reason)
-                ? 'length'
-                : 'eos'
-            )
-            if (chat.stream) {
-              open()
-              res.write(framer.delta({}, finish))
-              if (chat.includeUsage) res.write(framer.frame({ choices: [], usage }))
-              res.end(SSE_DONE)
-            } else sendJson(res, 200, completionBody(framer, model, parser.message(), finish, usage))
-          } finally {
-            clearInterval(watch)
+          const result = await engine.generate(
+            ids,
+            max,
+            r2
+              ? { temperature: 0, ...(chat.sampler.seed !== undefined ? { seed: chat.sampler.seed } : {}) }
+              : { ...chat.sampler, ...filters },
+            signal,
+            (id) => {
+              if (r2 && (id === 128821 || id === 128822)) {
+                add(decoder.decode())
+                inReasoning = id === 128821
+                return
+              }
+              const marker = tokenizer.muse ? tokenizer.museControl(id) : tokenizer.nanoControl(id)
+              if (marker && (parser instanceof NanoReplyParser || parser instanceof MuseReplyParser)) {
+                add(decoder.decode())
+                write(parser.control(marker))
+              } else {
+                add(decoder.decode(tokenizer.decode(id), { stream: true }))
+              }
+              if (parser.stopped) abort.abort()
+            },
+            pictures?.file
+          )
+          if (res.destroyed || shutdown.signal.aborted) return
+          add(decoder.decode())
+          write(parser.flush(result.reason === 'stop'))
+          const usage = {
+            prompt_tokens: ids.length,
+            completion_tokens: result.count,
+            total_tokens: ids.length + result.count,
+          }
+          const finish = parser.finish(
+            !parser.stopped && ['length', 'context', 'context_length'].includes(result.reason)
+              ? 'length'
+              : 'eos'
+          )
+          if (chat.stream) {
+            open()
+            res.write(framer.delta({}, finish))
+            if (chat.includeUsage) res.write(framer.frame({ choices: [], usage }))
+            res.end(SSE_DONE)
+          } else {
+            const message: Record<string, unknown> = parser.message()
+            if (reasoning) message.reasoning_content = reasoning
+            sendJson(res, 200, completionBody(framer, model, message, finish, usage))
           }
         } finally {
+          clearInterval(watch)
           res.off('close', onClose)
           await pictures?.cleanup()
         }
