@@ -1,4 +1,11 @@
-import type { FailureObserver, FailureDiagnostic } from '../contracts/index.js'
+import type {
+  CoreEvents,
+  DiskErrorTag,
+  DownloadProgress,
+  DownloadStage,
+  FailureDiagnostic,
+  FailureObserver,
+} from '../contracts/index.js'
 /**
  * Resumable multi-file downloader. Port of `_download_files_internal` / `download_single_file` in
  * `src-tauri/src/core/downloads/helpers.rs` and the task registry in `commands.rs`.
@@ -35,7 +42,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import type { CoreEvents, DiskErrorTag, DownloadProgress, DownloadStage } from '../contracts/index.js'
+import { AtomicCoreError } from '../contracts/index.js'
 import {
   checkFreeSpace,
   checkPathWithinLimit,
@@ -99,6 +106,16 @@ async function networkWait<T>(work: Promise<T>, ms: number, cancel: () => void):
 }
 
 export const DOWNLOAD_CANCELLED = 'Download cancelled'
+
+/**
+ * A download the caller stopped. The message stays the sentinel every caller already compares
+ * (`error.message === DOWNLOAD_CANCELLED`), while the public `CANCELLED` code lets the observing
+ * boundaries classify the stop as the expected refusal it is: `isCancellation` reads the code, so a
+ * cancelled download is neither an unknown control-route failure nor an `error` report.
+ */
+function cancelled(): AtomicCoreError {
+  return new AtomicCoreError('CANCELLED', DOWNLOAD_CANCELLED)
+}
 
 export interface DownloaderDeps {
   onFailure?: FailureObserver
@@ -214,14 +231,14 @@ export async function defaultAvailableSpace(path: string): Promise<number | unde
 
 export function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((res, rej) => {
-    if (signal.aborted) return rej(new Error(DOWNLOAD_CANCELLED))
+    if (signal.aborted) return rej(cancelled())
     const t = setTimeout(() => {
       signal.removeEventListener('abort', onAbort)
       res()
     }, ms)
     const onAbort = () => {
       clearTimeout(t)
-      rej(new Error(DOWNLOAD_CANCELLED))
+      rej(cancelled())
     }
     signal.addEventListener('abort', onAbort, { once: true })
   })
@@ -350,7 +367,7 @@ export class Downloader {
   }
 
   private async run(taskId: string, items: DownloadItem[], options: DownloadOptions, signal: AbortSignal) {
-    if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+    if (signal.aborted) throw cancelled()
     const { dataFolder, platform, log } = this.deps
     const resume = options.resume ?? false
     const headers = options.headers ?? {}
@@ -437,7 +454,7 @@ export class Downloader {
       )
     )
     if (failed) throw firstError
-    if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+    if (signal.aborted) throw cancelled()
     const results = settled.map((outcome) => (outcome as PromiseFulfilledResult<string>).value)
 
     if (items.some((it) => it.sha256 != null || it.size != null)) {
@@ -452,7 +469,7 @@ export class Downloader {
       items.map((item, i) => verifyDownloadedFile(item, results[i] as string, this.deps.verify, signal))
     )
     // Cancelling validation must keep the finished files, even if a verifier rejected on abort.
-    if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+    if (signal.aborted) throw cancelled()
     for (let i = 0; i < verifications.length; i++) {
       const v = verifications[i]
       if (v && v.status === 'rejected') {
@@ -475,7 +492,7 @@ export class Downloader {
     signal: AbortSignal,
     reportStage: StageReport
   ) {
-    if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+    if (signal.aborted) throw cancelled()
     if (item.size != null && item.size > 0) return item.size
     const fetchImpl = this.deps.fetchFor(item, this.deps.fetch)
     let retry = 0
@@ -495,7 +512,7 @@ export class Downloader {
         }
         return Number(res.headers.get('content-length') ?? '0') || 0
       } catch (e) {
-        if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+        if (signal.aborted) throw cancelled()
         const retryable = !(e instanceof DownloadRequestError) || e.kind === 'retryable'
         if (retryable && retry < MAX_STREAM_RETRIES) {
           reportStage('retrying', retry + 1)
@@ -527,7 +544,7 @@ export class Downloader {
         signal,
       })
     } catch (e) {
-      if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+      if (signal.aborted) throw cancelled()
       throw new DownloadRequestError('retryable', (e as Error).message, { cause: e })
     }
     if (startBytes > 0) {
@@ -566,7 +583,7 @@ export class Downloader {
         return await this.request(fetchImpl, item, headers, startBytes, expectedSize, signal)
       } catch (e) {
         if (e instanceof DownloadRequestError && e.kind === 'retryable' && retry < MAX_STREAM_RETRIES) {
-          if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+          if (signal.aborted) throw cancelled()
           this.deps.log(
             'warn',
             `Download request for '${item.url}' failed: ${e.message}. Retry ${retry + 1}/${MAX_STREAM_RETRIES}`
@@ -705,7 +722,7 @@ export class Downloader {
 
     if (signal.aborted) {
       await res.body?.cancel().catch(() => {})
-      throw new Error(DOWNLOAD_CANCELLED)
+      throw cancelled()
     }
     // Optional downloads wait for headers before opening the partial. A new file may have
     // appeared or a previously checked resume file may have been replaced in the meantime.
@@ -739,7 +756,7 @@ export class Downloader {
     signal.addEventListener('abort', stopReading)
     try {
       for (;;) {
-        if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+        if (signal.aborted) throw cancelled()
         let streamError: string | undefined
         // The caught object itself, so the report keeps the code that classifies the failure.
         let streamCause: unknown
@@ -747,7 +764,7 @@ export class Downloader {
           const { done, value } = opportunistic
             ? await networkWait(reader.read(), opportunistic.idleTimeoutMs, stopReading)
             : await reader.read()
-          if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+          if (signal.aborted) throw cancelled()
           if (done) {
             if (expectedSize > 0 && totalTransferred < expectedSize) {
               streamError = `stream ended after ${totalTransferred} of ${expectedSize} bytes`
@@ -771,7 +788,7 @@ export class Downloader {
         } catch (e) {
           if ((e as Error).message === DOWNLOAD_CANCELLED || (e as Error).message.startsWith('Error: ['))
             throw e
-          if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+          if (signal.aborted) throw cancelled()
           streamCause = e
           streamError = (e as Error).message
         }
@@ -803,7 +820,7 @@ export class Downloader {
               { cause: streamCause ?? streamError }
             )
           }
-          if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+          if (signal.aborted) throw cancelled()
           this.deps.log(
             'warn',
             `Stream error at byte ${durable} for '${item.url}': ${streamError}. Retry ${retryCount + 1}/${MAX_STREAM_RETRIES}`
@@ -814,7 +831,7 @@ export class Downloader {
             res = await this.request(fetchImpl, item, headers, durable, expectedSize, signal)
             if (signal.aborted) {
               await res.body?.cancel().catch(() => {})
-              throw new Error(DOWNLOAD_CANCELLED)
+              throw cancelled()
             }
             writer = await openWriteStream(tmpPath, 'a', disk).catch(async (e) => {
               await res.body?.cancel().catch(() => {})
@@ -827,7 +844,7 @@ export class Downloader {
                 res = await this.request(fetchImpl, item, headers, 0, expectedSize, signal)
                 if (signal.aborted) {
                   await res.body?.cancel().catch(() => {})
-                  throw new Error(DOWNLOAD_CANCELLED)
+                  throw cancelled()
                 }
                 writer = await openWriteStream(tmpPath, 'w', disk).catch(async (e2) => {
                   await res.body?.cancel().catch(() => {})
@@ -870,7 +887,7 @@ export class Downloader {
       await writer.close().catch(() => {})
       await reader.cancel().catch(() => {})
     }
-    if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+    if (signal.aborted) throw cancelled()
     const persisted = (
       await stat(tmpPath).catch((e) => {
         throw disk(e)
@@ -888,7 +905,7 @@ export class Downloader {
     }
     progress.set(fileId, totalTransferred)
     emitProgress()
-    if (signal.aborted) throw new Error(DOWNLOAD_CANCELLED)
+    if (signal.aborted) throw cancelled()
     await publish().catch((e) => {
       throw disk(e)
     })
