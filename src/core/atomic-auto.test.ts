@@ -16,8 +16,16 @@ import { expect, it, vi } from 'vitest'
 import { makeTmpDataFolder } from '../../test/helpers/tmp-data-folder.js'
 import { Downloader, sha256File } from '../downloads/index.js'
 import { ModelRegistry } from '../models/index.js'
-import type { AtomicQuant, AtomicVariant } from '../engine-builds/index.js'
-import { prepareAtomicAuto } from './atomic-auto.js'
+import {
+  r2AdditionalWeights,
+  r2ModelId,
+  r2Uncensored,
+  type AtomicFilePin,
+  type AtomicQuant,
+  type AtomicVariant,
+} from '../engine-builds/index.js'
+import { prepareAtomicAuto, prepareDeepSeekR2 } from './atomic-auto.js'
+import { r2Profile } from './r2-profile.js'
 
 const pin = (s: string) => ({ size: s.length, sha256: createHash('sha256').update(s).digest('hex') })
 const nano: AtomicQuant = {
@@ -614,6 +622,269 @@ it('v5 cancels the shared transfer and propagates load abort instead of launchin
     await expect(prepareAtomicAuto(options)).rejects.toThrow('cancelled load')
     expect(cancel).toHaveBeenCalledWith(download.mock.calls[0]![0])
     expect(options.warn).not.toHaveBeenCalled()
+  } finally {
+    await data.cleanup()
+  }
+})
+
+const draftUrl =
+  'https://huggingface.co/AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF/resolve/9186e7a54f02a25b8853b21ce8af438806eaf36f/DeepSeek-V4.1-Flash-1214-DSpark.gguf'
+
+async function r2Fixture(splitDirs = false) {
+  const setupResult = await setup()
+  const { data, options, download } = setupResult
+  const draft = { name: r2Profile.draftName, size: r2Profile.draftSize, sha256: r2Profile.draft }
+  const micro = { name: basename(r2Profile.microPath), size: r2Profile.microSize, sha256: r2Profile.micro }
+  const shards = Array.from({ length: 7 }, (_, i) => {
+    const stem = 'DeepSeek 1214-0000' + (i + 1) + '-of-00007'
+    return join(data.root, stem) + (splitDirs ? '/model.gguf' : '.gguf')
+  })
+  for (const file of shards) {
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, file)
+  }
+  options.modelPath = shards[0]!
+  options.quant = {
+    ...nano,
+    runtime: 'maya-ds4',
+    model_repo: r2Profile.repo,
+    model_id: r2ModelId,
+    dspark: [draft],
+    weights: shards.map(pin),
+  }
+  options.variant.deepseek_r2 = {
+    worker: 'DS41_POLY 1 B40 VERIFY_SWAP',
+    micro_revision: r2Profile.microRevision,
+    model_id: options.quant.model_id,
+    draft_revision: r2Profile.draftRevision,
+    micro,
+  }
+  const cache = join(data.layout.provider('atomic-engine').cacheDir!, 'r2')
+  const localDraft = join(data.root, draft.name)
+  const draftCache = join(cache, draft.sha256, draft.name)
+  const microCache = join(cache, micro.sha256, micro.name)
+  const binary = join(options.buildDir, options.variant.executable)
+
+  // Map production pins to small fixture bodies. Use real hashing and filesystem checks.
+  const bodies = new Map<string, AtomicFilePin>([
+    [draft.sha256, pin('draft')],
+    [micro.sha256, pin('micro')],
+  ])
+  const matches = options.matches
+  options.matches = vi.fn<typeof matches>((path, p) => matches(path, bodies.get(p.sha256) ?? p))
+  download.mockImplementation(async (_, items) => {
+    const file = items[0]!
+    await writeFile(file.save_path, file.sha256 === draft.sha256 ? 'draft' : 'micro')
+  })
+  const inherited = {
+    LD_LIBRARY_PATH: '/active/cuda',
+    STRATA_POLY_DS41_FULL_SIX: '1',
+    STRATA_POLY_DS41_DSPARK: 'inherited',
+    strata_poly_ds41_micro_head: 'inherited',
+    STRATA_POLY_DS41_MICRO_CAP: '40',
+    MICRO_V2_CUTOFF: '1',
+    strata_route_tail_skip: '1',
+    STRATA_ROUTE_TAIL_SKIP: '1',
+    STRATA_B6_MMVQ_ROWS: '4',
+  }
+  const prepare = (optIn = false, local?: string) =>
+    prepareDeepSeekR2(options, shards, local, optIn, inherited)
+  return { ...setupResult, shards, localDraft, draftCache, microCache, binary, prepare, inherited }
+}
+
+it.each([r2Uncensored.model_id, ...Object.keys(r2AdditionalWeights)])(
+  'R2 verifies all shards, shares DSpark and verifies cached MICRO for %s',
+  async (id) => {
+    const { options, prepare, download, data, microCache, shards, draftCache } = await r2Fixture()
+    try {
+      const profile = options.variant.deepseek_r2!
+      profile.uncensored = r2Uncensored
+      // Exercise the original two-checkpoint catalog without additional_weights too.
+      if (id !== r2Uncensored.model_id) profile.additional_weights = r2AdditionalWeights
+      const uncensored = id.includes('-Uncensored-')
+      options.quant.model_id = id
+      options.quant.model_repo = uncensored ? r2Uncensored.model_repo : r2Profile.repo
+      await mkdir(dirname(microCache), { recursive: true })
+      await writeFile(microCache, 'micro')
+      const plan = await prepare(true)
+      expect(plan?.args).toEqual([
+        '--serve',
+        '--auto',
+        '--model',
+        shards[0],
+        '--ds41-draft',
+        draftCache,
+        '--ds41-micro',
+        microCache,
+      ])
+      expect(download.mock.calls.map(([, items]) => items[0]!.url)).toEqual([draftUrl])
+      expect(Object.keys(plan!.env).some((key) => /micro/i.test(key))).toBe(false)
+      expect(options.matches).toHaveBeenCalledWith(microCache, profile.micro)
+      for (const [i, shard] of shards.entries())
+        expect(options.matches).toHaveBeenCalledWith(shard, options.quant.weights[i])
+      // Uncensored shares the first three shards and all sizes with the original pack.
+      await writeFile(shards[3]!, 'x'.repeat(shards[3]!.length))
+      await expect(prepare(false)).rejects.toThrow('Unverified R2')
+    } finally {
+      await data.cleanup()
+    }
+  }
+)
+
+it('R2 downloads the shared MICRO for Uncensored, reuses it offline and respects a legacy opt-out', async () => {
+  const { options, prepare, data, download, localDraft, microCache, shards } = await r2Fixture()
+  try {
+    const profile = options.variant.deepseek_r2!
+    profile.uncensored = r2Uncensored
+    options.quant.model_id = r2Uncensored.model_id
+    options.quant.model_repo = r2Uncensored.model_repo
+    await writeFile(localDraft, 'draft')
+    const args = ['--serve', '--auto', '--model', shards[0], '--ds41-draft', localDraft]
+    const plan = await prepare(false, localDraft)
+    expect(plan?.args).toEqual([...args, '--ds41-micro', microCache])
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(download.mock.calls[0]![1][0]).toMatchObject({
+      url:
+        'https://huggingface.co/' +
+        r2Profile.repo +
+        '/resolve/' +
+        r2Profile.microRevision +
+        '/' +
+        r2Profile.microPath,
+      sha256: r2Profile.micro,
+      size: r2Profile.microSize,
+    })
+    options.downloader = undefined
+    expect(await prepare(false, localDraft)).toEqual(plan)
+    profile.uncensored = { ...r2Uncensored, micro: false }
+    expect((await prepare(false, localDraft))?.args).toEqual([...args, '--ds41-mode', 'full'])
+    profile.uncensored = r2Uncensored
+    await writeFile(microCache, 'wrong')
+    expect((await prepare(false, localDraft))?.args).toEqual(args)
+  } finally {
+    await data.cleanup()
+  }
+})
+
+it('R2 rejects missing layouts, mismatched repositories and retired Uncensored IDs before file access', async () => {
+  const { data, options, prepare, download } = await r2Fixture()
+  try {
+    const profile = options.variant.deepseek_r2!
+    profile.uncensored = r2Uncensored
+    const current = Object.keys(r2AdditionalWeights).filter((key) => key.includes('-v2-'))
+    expect(current).toHaveLength(2)
+    options.quant.model_id = current[0]!
+    options.quant.model_repo = r2Uncensored.model_repo
+    await expect(prepare(true)).rejects.toThrow('Unexpected R2')
+    profile.additional_weights = r2AdditionalWeights
+    options.quant.model_repo = r2Profile.repo
+    await expect(prepare(true)).rejects.toThrow('Unexpected R2')
+    options.quant.model_repo = r2Uncensored.model_repo
+    for (const id of current) {
+      options.quant.model_id = id.replace('-v2-', '-')
+      await expect(prepare(true)).rejects.toThrow('Unexpected R2')
+    }
+    expect(options.matches).not.toHaveBeenCalled()
+    expect(download).not.toHaveBeenCalled()
+  } finally {
+    await data.cleanup()
+  }
+})
+
+it('R2 skips absent DSpark before reading shards and never downloads without opt-in', async () => {
+  const { data, prepare, options, download, draftCache } = await r2Fixture()
+  try {
+    expect(await prepare()).toBeUndefined()
+    expect(options.matches).not.toHaveBeenCalled()
+    await writeFile(draftCache, 'wrong')
+    expect(await prepare()).toBeUndefined()
+    options.downloader = undefined
+    expect(await prepare(true)).toBeUndefined()
+    expect(download).not.toHaveBeenCalled()
+  } finally {
+    await data.cleanup()
+  }
+})
+
+it('R2 downloads the pinned draft only on opt-in, prepares the native B40 plan and reuses it offline', async () => {
+  const { data, prepare, options, download, shards, binary, draftCache, microCache, inherited } =
+    await r2Fixture()
+  try {
+    const plan = await prepare(true)
+    expect(download.mock.calls.map(([, items]) => items[0]!.url)).toEqual([
+      draftUrl,
+      'https://huggingface.co/AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF/resolve/931c0558b3d0e441276e4f3b8ae09a1ed9370cf8/MICRO/micro1214-59d18299467d.bin',
+    ])
+    expect(plan?.binary).toBe(binary)
+    expect(plan?.args).toEqual([
+      '--serve',
+      '--auto',
+      '--model',
+      shards[0],
+      '--ds41-draft',
+      draftCache,
+      '--ds41-micro',
+      microCache,
+    ])
+    expect(plan?.env).toEqual({
+      LD_LIBRARY_PATH: '/active/cuda',
+      STRATA_B6_MMVQ_ROWS: '4',
+      STRATA_ROUTE_TAIL_SKIP: '0',
+    })
+    expect(plan?.env).not.toHaveProperty('STRATA_POLY_DS41_FULL_SIX')
+    expect(plan?.env).not.toHaveProperty('MICRO_V2_CUTOFF')
+    expect(inherited.STRATA_POLY_DS41_DSPARK).toBe('inherited')
+    options.downloader = undefined
+    expect(await prepare()).toEqual(plan)
+  } finally {
+    await data.cleanup()
+  }
+})
+
+it('R2 uses the installed Windows worker and all six experts offline without MICRO', async () => {
+  const { data, options, prepare, localDraft, shards, download } = await r2Fixture(true)
+  try {
+    options.downloader = undefined
+    options.variant.executable = 'strata-poly.exe'
+    await writeFile(localDraft, 'draft')
+    const plan = await prepare(false, localDraft)
+    expect(plan?.binary).toBe(join(options.buildDir, 'strata-poly.exe'))
+    expect(plan?.args).toEqual(['--serve', '--auto', '--model', shards[0], '--ds41-draft', localDraft])
+    expect(download).not.toHaveBeenCalled()
+  } finally {
+    await data.cleanup()
+  }
+})
+
+it('R2 rejects an unexpected revision, duplicate paths, invalid local draft and corrupt final shard before downloading', async () => {
+  const { data, prepare, localDraft, options, shards, download } = await r2Fixture()
+  try {
+    const r2 = options.variant.deepseek_r2!
+    r2.micro_revision = 'main'
+    await expect(prepare(true)).rejects.toThrow('Unexpected R2')
+    r2.micro_revision = r2Profile.microRevision
+    const last = shards[6]!
+    shards[6] = shards[0]!
+    await expect(prepare(true)).rejects.toThrow('seven ordered')
+    shards[6] = last
+    await writeFile(localDraft, 'wrong')
+    await expect(prepare(true, localDraft)).rejects.toThrow('Unverified R2')
+    await writeFile(last, 'x'.repeat(last.length))
+    await expect(prepare(true)).rejects.toThrow('Unverified R2')
+    expect(download).not.toHaveBeenCalled()
+  } finally {
+    await data.cleanup()
+  }
+})
+
+it('R2 detects a shard replaced while downloading the draft', async () => {
+  const { data, prepare, download, shards } = await r2Fixture()
+  try {
+    download.mockImplementationOnce(async (_, items) => {
+      await writeFile(items[0]!.save_path, 'draft')
+      await writeFile(shards[0]!, 'changed')
+    })
+    await expect(prepare(true)).rejects.toThrow('changed during verification')
   } finally {
     await data.cleanup()
   }

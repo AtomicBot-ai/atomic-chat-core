@@ -1,12 +1,13 @@
-import type { BigIntStats } from 'node:fs'
-import { link, lstat, mkdir, mkdtemp, readFile, realpath, rename } from 'node:fs/promises'
+import { type BigIntStats } from 'node:fs'
+import { link, lstat, mkdir, mkdtemp, readFile, realpath, rename, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { DataLayout } from '../config/index.js'
 import { AtomicCoreError, type ProxyConfig } from '../contracts/index.js'
 import { sidecarPath, type Downloader } from '../downloads/index.js'
-import type { AtomicFilePin, AtomicQuant, AtomicVariant } from '../engine-builds/index.js'
-import type { ModelEntry } from '../models/index.js'
+import { r2Layout, type AtomicFilePin, type AtomicQuant, type AtomicVariant } from '../engine-builds/index.js'
+import { ggufShardSetPaths, type ModelEntry } from '../models/index.js'
 import type { StrataDevice } from '../runtime/strata/index.js'
+import { r2Profile } from './r2-profile.js'
 
 interface AutoOptions {
   layout: DataLayout
@@ -18,7 +19,7 @@ interface AutoOptions {
   buildDir: string
   signal: AbortSignal
   proxy?: ProxyConfig
-  downloader?: Pick<Downloader, 'download' | 'cancel'>
+  downloader?: Pick<Downloader, 'download' | 'cancel'> | undefined
   matches(path: string, pin: AtomicFilePin): Promise<boolean>
   warn(message: string): void
 }
@@ -68,13 +69,13 @@ async function existing(path: string) {
 
 // Walk from the data root without following links, including dangling links and Windows junctions.
 async function ensureDirectory(root: string, path: string) {
-  if (!inside(root, path)) throw new Error('Invalid draft directory.')
+  if (!inside(root, path)) throw new Error('Invalid cache directory.')
   let dir = root
   for (const part of relative(root, path).split(sep)) {
     dir = join(dir, part)
     const info = await existing(dir)
     if (!info) await mkdir(dir)
-    else if (!info.isDirectory()) throw new Error('Unsafe draft directory.')
+    else if (!info.isDirectory()) throw new Error('Unsafe cache directory.')
   }
 }
 
@@ -108,6 +109,11 @@ async function unchanged(o: AutoOptions, path: string, before: BigIntStats) {
   await ensureDirectory(o.layout.root, dirname(path))
   o.signal.throwIfAborted()
   const after = await lstat(path, { bigint: true })
+  checkIdentity(before, after)
+  return after
+}
+
+function checkIdentity(before: BigIntStats, after: BigIntStats) {
   if (
     !after.isFile() ||
     before.dev !== after.dev ||
@@ -116,8 +122,7 @@ async function unchanged(o: AutoOptions, path: string, before: BigIntStats) {
     before.mtimeNs !== after.mtimeNs ||
     before.ctimeNs !== after.ctimeNs
   )
-    throw new Error('DFlash2 cache changed during verification.')
-  return after
+    throw new Error('File changed during verification.')
 }
 
 // Never move a model sibling, symlink or shared file. Recheck each entry immediately
@@ -128,7 +133,7 @@ async function quarantine(o: AutoOptions, dir: string, entries: [string, BigIntS
   const target = await mkdtemp(join(dir, '.invalid-'))
   for (const [path, before] of entries) {
     const after = await unchanged(o, path, before)
-    if (!after.ino || after.nlink !== 1n) throw new Error('Refusing to move a shared DFlash2 cache entry.')
+    if (!after.ino || after.nlink !== 1n) throw new Error('Refusing to move a shared cache entry.')
     await rename(path, join(target, basename(path)))
   }
 }
@@ -137,11 +142,11 @@ async function quarantine(o: AutoOptions, dir: string, entries: [string, BigIntS
 async function verifiedCache(o: AutoOptions, cache: string, pin: AtomicFilePin) {
   const before = await existing(cache)
   if (!before) return
-  if (!before.isFile()) throw new Error('Unsafe DFlash2 cache entry.')
+  if (!before.isFile()) throw new Error('Unsafe cache entry.')
   const valid = await o.matches(cache, pin)
   o.signal.throwIfAborted()
   if (valid) return unchanged(o, cache, before)
-  if (!before.ino || before.nlink !== 1n) throw new Error('Unsafe DFlash2 cache entry.')
+  if (!before.ino || before.nlink !== 1n) throw new Error('Unsafe cache entry.')
   await quarantine(o, dirname(cache), [[cache, before]])
 }
 
@@ -155,7 +160,7 @@ async function prepareSidecars(o: AutoOptions, cache: string, pin: AtomicFilePin
   if (meta) entries.push([marker, meta])
   if (!entries.length) return
   if (entries.some(([, info]) => !info.isFile() || !info.ino || info.nlink !== 1n))
-    throw new Error('Unsafe draft download sidecars.')
+    throw new Error('Unsafe download sidecars.')
   if (
     (!tmp || tmp.size <= pin.size) &&
     meta &&
@@ -168,21 +173,22 @@ async function prepareSidecars(o: AutoOptions, cache: string, pin: AtomicFilePin
   await quarantine(o, dirname(cache), entries)
 }
 
-// StrataRuntime serializes preparation across models. One cache file per digest serves every quant.
-// Only the cache has resumable sidecars. Publish beside the GGUF with an exclusive hard link.
-async function installDraft(o: AutoOptions, file: string, destination: string) {
-  const { downloader, quant, layout, signal } = o
-  const pin = quant.dflash2
-  if (!downloader || !pin?.revision) throw new Error('Missing DFlash2 download pin.')
-  const url = `https://huggingface.co/${quant.model_repo}/resolve/${pin.revision}/${file}`
-  const dir = join(layout.provider('atomic-engine').cacheDir!, 'dflash2', pin.sha256)
-  const cache = join(dir, basename(destination))
-  await ensureDirectory(layout.root, dirname(destination))
+async function cachedFile(
+  o: AutoOptions,
+  family: 'dflash2' | 'r2',
+  name: string,
+  pin: AtomicFilePin,
+  url: string
+) {
+  const { layout, signal, downloader } = o
+  const dir = join(layout.provider('atomic-engine').cacheDir!, family, pin.sha256)
+  const cache = join(dir, name)
   await ensureDirectory(layout.root, dir)
   let verified = await verifiedCache(o, cache, pin)
   if (!verified) {
+    if (!downloader) throw new Error('Optional download unavailable.')
     await prepareSidecars(o, cache, pin, url)
-    const task = 'atomic-engine-dflash2-' + pin.sha256
+    const task = 'atomic-engine-' + family + '-' + pin.sha256
     const cancel = () => downloader.cancel(task)
     signal.throwIfAborted()
     signal.addEventListener('abort', cancel, { once: true })
@@ -206,9 +212,21 @@ async function installDraft(o: AutoOptions, file: string, destination: string) {
     }
     signal.throwIfAborted()
     verified = await verifiedCache(o, cache, pin)
-    if (!verified) throw new Error('Invalid downloaded draft.')
+    if (!verified) throw new Error('Invalid downloaded component.')
   }
   signal.throwIfAborted()
+  return { cache, verified }
+}
+
+// StrataRuntime serializes preparation across models. One cache file per digest serves every quant.
+// Only the cache has resumable sidecars. Publish beside the GGUF with an exclusive hard link.
+async function installDraft(o: AutoOptions, file: string, destination: string) {
+  const { downloader, quant, layout } = o
+  const pin = quant.dflash2
+  if (!downloader || !pin?.revision) throw new Error('Missing DFlash2 download pin.')
+  const url = `https://huggingface.co/${quant.model_repo}/resolve/${pin.revision}/${file}`
+  await ensureDirectory(layout.root, dirname(destination))
+  const { cache, verified } = await cachedFile(o, 'dflash2', basename(destination), pin, url)
   if (!(await managedModel(o))) throw new Error('The model path changed during download.')
   await ensureDirectory(layout.root, dirname(destination))
   await link(cache, destination)
@@ -287,4 +305,111 @@ export async function prepareAtomicAuto(o: AutoOptions) {
   // With no sibling, Auto can still use Muse repeat or Nano prompt lookup.
   if (state === 'unsafe') o.warn('Ignoring unverified DFlash2 weights.')
   return { path, assets, disableDraft: state === 'unsafe' }
+}
+
+// The installed worker supplies its own Auto profile and initial expert ranking.
+export async function prepareDeepSeekR2(
+  o: AutoOptions,
+  shards: string[],
+  localDraft: string | undefined,
+  downloadDraft: boolean,
+  inherited: NodeJS.ProcessEnv
+) {
+  const r2 = o.variant.deepseek_r2
+  const draft = o.quant.dspark?.[0]
+  const layout = r2Layout(r2, o.quant.model_id)
+  const { signal, modelPath } = o
+  signal.throwIfAborted()
+  if (
+    !r2 ||
+    !layout ||
+    o.quant.model_repo !== layout.model_repo ||
+    !draft ||
+    r2.micro_revision !== r2Profile.microRevision ||
+    r2.micro.name !== basename(r2Profile.microPath) ||
+    r2.micro.sha256 !== r2Profile.micro ||
+    r2.micro.size !== r2Profile.microSize ||
+    r2.draft_revision !== r2Profile.draftRevision ||
+    draft.name !== r2Profile.draftName ||
+    draft.sha256 !== r2Profile.draft ||
+    draft.size !== r2Profile.draftSize
+  )
+    throw new Error('Unexpected R2 companion pin.')
+  const expected = ggufShardSetPaths(modelPath)
+  if (
+    !isAbsolute(modelPath) ||
+    expected.length !== 7 ||
+    o.quant.weights.length !== 7 ||
+    shards.length !== 7 ||
+    modelPath !== expected[0] ||
+    !expected.every((path, i) => path === shards[i])
+  )
+    throw new Error('Expected seven ordered R2 shards.')
+
+  // Both checkpoints share the pinned DSpark and MICRO files from the original repository.
+  const hf = 'https://huggingface.co/' + r2Profile.repo + '/resolve/'
+  const draftUrl = hf + r2Profile.draftRevision + '/' + draft.name
+  const inputs = new Map<string, BigIntStats>()
+  async function verifyInput(path: string, pin: AtomicFilePin) {
+    signal.throwIfAborted()
+    try {
+      const before = await stat(path, { bigint: true })
+      if (before.isFile() && (await o.matches(path, pin))) {
+        inputs.set(path, before)
+        return
+      }
+    } catch {
+      signal.throwIfAborted()
+    }
+    throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'Unverified R2 model input.')
+  }
+
+  // Avoid hashing all seven shards if the required draft is unavailable.
+  let dspark = localDraft
+  let cachedDraft: BigIntStats | undefined
+  if (dspark) {
+    await verifyInput(dspark, draft)
+  } else if (!downloadDraft || !o.downloader) {
+    const dir = join(o.layout.provider('atomic-engine').cacheDir!, 'r2', draft.sha256)
+    await ensureDirectory(o.layout.root, dir)
+    dspark = join(dir, draft.name)
+    cachedDraft = await verifiedCache(o, dspark, draft)
+    if (!cachedDraft) return
+  }
+  for (const [i, file] of shards.entries()) await verifyInput(file, o.quant.weights[i]!)
+  if (!dspark) {
+    const downloaded = await cachedFile(o, 'r2', draft.name, draft, draftUrl)
+    dspark = downloaded.cache
+    cachedDraft = downloaded.verified
+  }
+  const micro = !layout.micro
+    ? undefined
+    : await cachedFile(
+        o,
+        'r2',
+        r2.micro.name,
+        r2.micro,
+        hf + r2Profile.microRevision + '/' + r2Profile.microPath
+      ).catch(() => {
+        signal.throwIfAborted()
+        o.warn('R2 MICRO unavailable. Using all six experts.')
+        return undefined
+      })
+  if (micro) await unchanged(o, micro.cache, micro.verified)
+  if (cachedDraft) await unchanged(o, dspark, cachedDraft)
+  try {
+    for (const [file, before] of inputs) checkIdentity(before, await stat(file, { bigint: true }))
+  } catch {
+    throw new AtomicCoreError('MODEL_INCOMPATIBLE', 'File changed during verification.')
+  }
+  signal.throwIfAborted()
+
+  const env = { ...inherited }
+  for (const key of Object.keys(env))
+    if (/^(STRATA_POLY_DS41|MICRO_V2_CUTOFF$|STRATA_ROUTE_TAIL_SKIP$)/i.test(key)) delete env[key]
+  env.STRATA_ROUTE_TAIL_SKIP = '0'
+  const args = ['--serve', '--auto', '--model', modelPath, '--ds41-draft', dspark]
+  if (!layout.micro) args.push('--ds41-mode', 'full')
+  else if (micro) args.push('--ds41-micro', micro.cache)
+  return { binary: join(o.buildDir, o.variant.executable), args, env, dspark }
 }

@@ -1,5 +1,11 @@
 import atomicFixture from '../../test/fixtures/atomic-engine/manifest.json' with { type: 'json' }
-import { parseAtomicManifest, type AtomicManifest } from './atomic-engine.js'
+import {
+  parseAtomicManifest,
+  r2AdditionalWeights,
+  r2ModelId,
+  r2Uncensored,
+  type AtomicManifest,
+} from './atomic-engine.js'
 import strataFixture from '../../test/fixtures/strata/manifest.json' with { type: 'json' }
 import { parseStrataManifest } from './strata-manifest.js'
 import { writeStrataBuild } from './strata-install.js'
@@ -2472,6 +2478,100 @@ it('reserves Strata task IDs across engines until the installation finishes', as
     await rejected
   }
 })
+
+const iq2xs = r2ModelId.replace('IQ2_XXS', 'IQ2_XS')
+const iq2xsV2 = r2Uncensored.model_id.replace('IQ2_XXS', 'v2-IQ2_XS')
+it.each([
+  { source: 'release', os: 'linux', eligible: true, id: r2ModelId, expanded: false },
+  { source: 'extra_quants', os: 'linux', eligible: true, id: r2ModelId, expanded: false },
+  { source: 'Uncensored', os: 'windows', eligible: true, id: r2Uncensored.model_id, expanded: false },
+  { source: 'release', os: 'windows', eligible: true, id: r2ModelId, expanded: true },
+  { source: 'missing DSpark', os: 'linux', eligible: true, id: iq2xs, expanded: true },
+  { source: 'older catalog', os: 'linux', eligible: false, id: iq2xs, expanded: false },
+  { source: 'expanded catalog', os: 'linux', eligible: true, id: iq2xs, expanded: true },
+  { source: 'Uncensored v2', os: 'windows', eligible: true, id: iq2xsV2, expanded: true },
+  {
+    source: 'Uncensored pre-v2',
+    os: 'windows',
+    eligible: false,
+    id: iq2xsV2.replace('-v2-', '-'),
+    expanded: true,
+  },
+  { source: 'without Maya', os: 'linux', eligible: false, id: r2ModelId, expanded: true },
+])(
+  'DeepSeek R2 activeBuild scopes the cached profile to eligible Maya quants on $os ($source)',
+  async ({ source, os, eligible, id, expanded }) => {
+    const h = harness()
+    const base = atomicFixture.releases[0]!
+    const metal = base.variants[0]!
+    const pin = metal.quants[0]!.weights[0]!
+    const r2: NonNullable<AtomicManifest['deepseek_r2']> = {
+      uncensored: r2Uncensored,
+      ...(expanded ? { additional_weights: r2AdditionalWeights } : {}),
+      worker: 'DS41_POLY 1 B40 VERIFY_SWAP' as const,
+      micro_revision: '931c0558b3d0e441276e4f3b8ae09a1ed9370cf8',
+      model_id: r2ModelId,
+      micro: { ...pin, name: 'micro.bin' },
+      draft_revision: 'f'.repeat(40),
+    }
+    const quant = {
+      ...metal.quants[0]!,
+      model_repo: id.includes('-Uncensored-')
+        ? r2Uncensored.model_repo
+        : r2ModelId.replace('IQ2_XXS', 'GGUF'),
+      model_id: id,
+      mtp: false,
+      weights: Array.from({ length: 7 }, () => pin),
+      ...(source === 'without Maya'
+        ? {}
+        : {
+            runtime: 'maya-ds4',
+            dspark:
+              source === 'missing DSpark' ? [] : [{ ...pin, name: 'DeepSeek-V4.1-Flash-1214-DSpark.gguf' }],
+          }),
+    }
+    const extra = source === 'extra_quants'
+    const variant = {
+      ...metal,
+      target: os + '-x86_64-cuda13',
+      minimum_driver: '580.65',
+      gpu_architectures: ['sm_120'],
+      maya_executable: os === 'linux' ? 'maya-ds4' : 'maya-ds4.exe',
+      quants: extra ? metal.quants : [...metal.quants, quant],
+    }
+    const release = { ...base, adapter_version: 3, variants: [variant] }
+    const dir = join(data.layout.provider('atomic-engine').backendsDir, release.tag, variant.target)
+    await mkdir(dir, { recursive: true })
+    const install = JSON.stringify({ release, installed_at: 1 })
+    await writeFile(join(dir, '.atomic-owned'), 'atomic-chat\n')
+    await writeFile(join(dir, 'install.json'), install)
+    const catalog = {
+      schema_version: 1,
+      releases: [release],
+      ...(extra ? { extra_quants: [{ tag: release.tag, targets: [variant.target], quants: [quant] }] } : {}),
+    }
+    const cache = h.manifests['atomic-engine']
+    cache.manifest = { ...parseAtomicManifest(catalog), deepseek_r2: r2 }
+    const active = () => h.service.activeBuild('atomic-engine')
+    const build = await active()
+    expect(build?.atomicRelease).toEqual(release)
+    expect(build?.atomicVariant).toEqual({
+      ...variant,
+      quants: [...metal.quants, quant],
+      ...(eligible ? { deepseek_r2: r2 } : {}),
+    })
+    if (eligible) {
+      cache.manifest = {
+        ...parseAtomicManifest({ ...catalog, releases: [{ ...release, minimum_core_version: '0.25.0' }] }),
+        deepseek_r2: r2,
+      }
+      expect((await active())?.atomicVariant).toEqual(variant)
+      cache.manifest = parseAtomicManifest(catalog)
+      expect((await active())?.atomicVariant).toEqual({ ...variant, quants: [...metal.quants, quant] })
+      expect(await readFile(join(dir, 'install.json'), 'utf8')).toBe(install)
+    }
+  }
+)
 
 it.each(['linux', 'windows'])(
   'applies cached extra quants only to the exact installed %s CUDA release',

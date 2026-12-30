@@ -16,7 +16,10 @@ export interface CompactionTarget {
   /** Empty for an engine without auth (MLX): no `Authorization` is sent then. */
   apiKey: string
   /** Present for a session whose engine declares the routes it serves (gateways, hosts). */
-  policy?: { routes: readonly { method: string; path: string }[] }
+  policy?: {
+    deepseekRuntime?: 'maya-ds4' | 'ds41-r2' | undefined
+    routes: readonly { method: string; path: string }[]
+  }
   /** Changes with every load (`SessionInfo.generation`), when the session has one. */
   generation?: string
 }

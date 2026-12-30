@@ -60,6 +60,10 @@ export interface LocalLoadOptions {
  * a policy keeps the server's own behaviour: forward everything, grow the context on an overflow.
  */
 export interface SessionRoutePolicy {
+  /** Active DeepSeek worker for this quantization. */
+  deepseekRuntime?: 'maya-ds4' | 'ds41-r2' | undefined
+  /** Native R2 allocation from READY. */
+  r2ContextLength?: number | undefined
   /** The method+path routes the session serves; any other model-bearing route is refused, never forwarded. */
   routes: readonly { method: string; path: string }[]
   /** False refuses a request that asks for tool calls with a clear error, instead of silently dropping them. */

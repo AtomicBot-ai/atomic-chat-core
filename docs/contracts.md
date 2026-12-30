@@ -485,6 +485,46 @@ Core stages disposable derived files under
 `tensors.txt`, `engram.bin`, optional `vision.bin` and request-scoped `*.dsi` image files.
 See [local qualification](atomic-maya.md) for staging and testing.
 
+Both DeepSeek V4.1 Flash 1214 GSQ-RCO IQ2_XXS checkpoints require R2.
+The `deepseek_r2` profile identifies the original weights and its
+`uncensored` entry pins the Uncensored checkpoint. For IQ1_M, IQ2_XS
+and Q2_K-Fast, `additional_weights` maps six exact catalog IDs to SHA-256
+digests. The digest input is the comma-separated list of seven ordered
+shard hashes followed by the DSpark hash. Use the v2 Uncensored IDs for
+IQ2_XS and Q2_K-Fast. When `uncensored.micro` is true, both checkpoints
+use the same verified `--ds41-micro` file for B40. An older explicit false
+value forces `--ds41-mode full` for Uncensored. R2 uses all six experts
+when the optional file is unavailable.
+
+For the additional six IDs, the installed worker must advertise the
+corresponding quantization in its one-line `--ds41-r2-quants` response.
+The r21 worker lacks this option and keeps these six models on Maya.
+Once selected, R2 never retries rejected files or requests on Maya.
+
+On Windows or Linux x86-64, Core requires a compatible installed CUDA 13
+GPU target, compute capability 7.5 or later, driver 580 or later and the
+exact `DS41_POLY 1 B40 VERIFY_SWAP` response to `--ds41-r2-info`.
+A check row with `r2Available: true` reports eligibility. Only a row with
+`activeContextLength` identifies an active session. R2 always requires
+DSpark. Core can reuse the local or cached draft. Verified downloads use
+`<data>/atomic-engine/cache/r2/<sha256>/`. The boolean `download_dspark`
+defaults to false. The boolean `r2_offline` disables transfers. Recreate
+retains overrides and uses local assets only. Explicit `prefer_r2: false`,
+`dspark: false`, `vision: true` or manual Maya tuning reject an R2 load.
+
+In Auto, omit `--max-context` so r21 can size its allocation from the GGUF
+metadata and available RAM and VRAM. Require `READY N stop` without batch
+slots, with N in 16..min(model window, 1048576) and equal to any explicit
+request. Older r19 workers still report 8192 in Auto. On R2 the active
+window and `r2ContextLength` equal N. Generation reserves eight positions.
+Maya can grow its allocation up to the advertised session limit before GEN.
+The private gateway offers `POST /tokenize` for context measurement.
+
+R2 accepts greedy text and automatic tool selection. The legacy hint
+`atomic_r2_defaults: true` permits the app's original sampling defaults.
+Unsupported requests return HTTP 400. A failed R2 startup ends the load.
+Core never changes worker families or replays partial output.
+
 Adapter 4 keeps the earlier workers and accepts `runtime: "nemochonk"` on
 Windows and Linux x86-64 CUDA 13. The main executable must advertise
 `--nemochonk` and `--auto`. Each Nano quant pins the GGUF shards in order and

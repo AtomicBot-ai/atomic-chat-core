@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { r2Layout } from './atomic-engine.js'
 import type { SplashHost } from './splash-manifest.js'
 import { assertStrataBuildPath } from './strata-install.js'
 import type { StrataHostFacts } from '../runtime/strata/index.js'
@@ -613,7 +614,8 @@ export class EngineBuildsService {
     if (engine !== 'atomic-engine' || !build?.atomicVariant || !build.atomicRelease) return build
     // Catalog refresh owns network access. A model check or load only reads the last accepted pins.
     const cached = await this.deps.manifests['atomic-engine'].cached?.()
-    if (!cached?.extra_quants?.length && !cached?.extra_weight_layouts?.length) return build
+    if (!cached?.extra_quants?.length && !cached?.extra_weight_layouts?.length && !cached?.deepseek_r2)
+      return build
     const release = cached.releases.find((r) => r.tag === build.tag)
     if (!isDeepStrictEqual(release, build.atomicRelease)) return build
     const variant = build.atomicVariant
@@ -623,12 +625,27 @@ export class EngineBuildsService {
     const layouts = (cached.extra_weight_layouts ?? []).filter(
       (l) => l.tag === build.tag && l.targets.includes(variant.target)
     )
-    if (!extra.length && !layouts.length) return build
+    // r7 gains IQ2_XXS through extra_quants. Later releases include it directly.
+    // Keep the profile even for incomplete pins. Once the worker confirms a
+    // layout, the runtime must reject missing shards or DSpark on the R2 path.
+    const r2 = cached.deepseek_r2
+    const deepseek =
+      r2 &&
+      variant.target.endsWith('-cuda13') &&
+      [...variant.quants, ...extra].some(
+        (q) => q.runtime === 'maya-ds4' && r2Layout(r2, q.model_id) !== undefined
+      )
+        ? { deepseek_r2: r2 }
+        : undefined
+    if (!extra.length && !layouts.length && !deepseek) return build
     const quants = variant.quants.map((q) => {
       const alternativeWeights = layouts.filter((l) => l.model_id === q.model_id).map((l) => l.weights)
       return alternativeWeights.length ? { ...q, alternativeWeights } : q
     })
-    return { ...build, atomicVariant: { ...variant, quants: [...quants, ...extra] } }
+    return {
+      ...build,
+      atomicVariant: { ...variant, ...deepseek, quants: [...quants, ...extra] },
+    }
   }
 
   /** The build the next MLX load starts: the newest of bundled and downloaded, bundled on a tie. */

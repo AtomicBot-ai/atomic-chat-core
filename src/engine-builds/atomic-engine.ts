@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { access, lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { CORE_VERSION } from '../version.js'
 import type { StrataHostFacts } from '../runtime/strata/index.js'
 import type { Build, EngineDescriptor } from './engines.js'
@@ -65,7 +65,81 @@ interface DFlash2 {
   'model.safetensors': AtomicFilePin
   'LICENSE': AtomicFilePin
 }
+export const r2ModelId = 'AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS'
+export const r2Uncensored = {
+  model_id: 'AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-IQ2_XXS',
+  model_repo: 'AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-GGUF',
+  weights_sha256: 'ad8f2177b0ceb93efe3121115d9cad21ab79bc14a92ad26762d5484dbe04e045',
+  micro: true,
+} as const
+const legacyR2Uncensored = { ...r2Uncensored, micro: false } as const
+
+// SHA-256 of the seven ordered shard digests followed by DSpark, joined by commas.
+// The two older Uncensored layouts without the v2 suffix are not qualified.
+export const r2AdditionalWeights: Readonly<Record<string, string>> = Object.freeze({
+  'AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XS':
+    'e71bfe26b3658d2a55af6824c87b0f7d2c056eb5ed7fcac2b727dbab7e6ad605',
+  'AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-Q2_K-Fast':
+    'b4a8f10e8ee18b3c17ba405411a2a1e24e37576d5720381fd4ebd603eb0ce055',
+  'AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_M':
+    'f4be5c1e7e9318d3fa5be55cb60a2bcd92f2c93857015247c89613e2e62bf34f',
+  'AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-v2-IQ2_XS':
+    'ca5f3458d54f21695275c41c19ff8093fce4d55436df94fb57f8def4c98921d3',
+  'AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-v2-Q2_K-Fast':
+    'd39eadbb52af10644bab2564d843714f054f0f61cc216a0dae6a826eb2d41b25',
+  'AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-IQ1_M':
+    '3e1767db5ba71956e322050a8b4e4afa52c0d3c55667f5ac2b0b46ab6468cad1',
+})
+
+interface DeepSeekR2 {
+  uncensored?: typeof r2Uncensored | typeof legacyR2Uncensored
+  additional_weights?: Record<string, string>
+  worker: 'DS41_POLY 1 B40 VERIFY_SWAP'
+  micro_revision: string
+  model_id: string
+  micro: Archive
+  draft_revision: string
+}
+
+// Require the exact shared-worker protocol and data revisions from the catalog.
+const deepSeekR2V1: DeepSeekR2 = {
+  worker: 'DS41_POLY 1 B40 VERIFY_SWAP' as const,
+  micro_revision: '931c0558b3d0e441276e4f3b8ae09a1ed9370cf8',
+  model_id: r2ModelId,
+  micro: {
+    name: 'micro1214-59d18299467d.bin',
+    size: 583356,
+    sha256: '59d18299467d1a79f02b4c857a66101bbc2be816a7cee8ab4191d318d0196934',
+  },
+  draft_revision: '9186e7a54f02a25b8853b21ce8af438806eaf36f',
+}
+
+/** Catalog eligibility only. The installed worker must also advertise each additional quant. */
+export function r2Layout(profile: AtomicVariant['deepseek_r2'], id: string) {
+  if (!profile || profile.model_id !== r2ModelId) return
+  const uncensored = id.includes('-Uncensored-')
+  const checkpoint = profile.uncensored?.micro ? r2Uncensored : legacyR2Uncensored
+  if (uncensored && !isDeepStrictEqual(profile.uncensored, checkpoint)) return
+  let weights_sha256: string
+  if (id === r2ModelId) weights_sha256 = '9904b1d5f067bd85f147feadf16423c0685f72f5f1094ed52fd4e4d7c806a008'
+  else if (id === r2Uncensored.model_id) weights_sha256 = r2Uncensored.weights_sha256
+  else {
+    const digest = r2AdditionalWeights[id]
+    if (typeof digest !== 'string' || profile.additional_weights?.[id] !== digest) return
+    weights_sha256 = digest
+  }
+  return {
+    quant: id.replace(/^.*-GSQ-RCO-(?:v2-)?/, ''),
+    uncensored,
+    micro: !uncensored || checkpoint.micro,
+    weights_sha256,
+    model_repo: uncensored ? r2Uncensored.model_repo : 'AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF',
+  }
+}
+
 export interface AtomicVariant {
+  /** Optional profile from the current catalog, never part of a persisted build. */
+  deepseek_r2?: DeepSeekR2
   dflash2?: DFlash2
   muse_assets?: { repo: string; revision: string; files: AtomicCompanion[] }
   target: string
@@ -86,6 +160,7 @@ export interface AtomicRelease {
   variants: AtomicVariant[]
 }
 export interface AtomicManifest {
+  deepseek_r2?: DeepSeekR2
   schema_version: 1
   releases: AtomicRelease[]
   extra_weight_layouts?: { tag: string; targets: string[]; model_id: string; weights: AtomicFilePin[] }[]
@@ -229,6 +304,7 @@ function validVariant(v: unknown, adapter: number) {
     archive(v.engine) &&
     filePath(v.executable) &&
     (/\.(zip|tar\.gz)$/.test(v.engine.name) || v.engine.name === v.executable) &&
+    !('deepseek_r2' in v) &&
     !['server', 'python', 'control_dir', 'server_version', 'vision_args', 'picture_reader'].some(
       (k) => k in v
     ) &&
@@ -310,6 +386,19 @@ export function parseAtomicManifest(raw: unknown): AtomicManifest {
   }
   releases.sort((a, b) => compareVersion(b.tag, a.tag))
   const manifest: AtomicManifest = { schema_version: 1, releases }
+  // A cached profile may explicitly disable MICRO for Uncensored. Require
+  // the complete pinned layout for either policy.
+  const profiles = [deepSeekR2V1]
+  for (const uncensored of [r2Uncensored, legacyR2Uncensored]) {
+    const both = { ...deepSeekR2V1, uncensored }
+    profiles.push(both, { ...both, additional_weights: r2AdditionalWeights })
+  }
+  for (const profile of profiles) {
+    if (isDeepStrictEqual(raw.deepseek_r2, profile)) {
+      manifest.deepseek_r2 = structuredClone(profile)
+      break
+    }
+  }
   if (raw.extra_weight_layouts !== undefined) {
     if (!Array.isArray(raw.extra_weight_layouts)) throw new Error('Invalid Atomic Engine weight layouts.')
     manifest.extra_weight_layouts = []

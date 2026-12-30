@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { firstGgufShardPath, ggufShardPath, ggufShardSetPaths, parseGgufShard } from './shards.js'
 
 describe('shards', () => {
+  it('resolves Windows directory splits for DeepSeek 1214', () => {
+    expect(ggufShardSetPaths(String.raw`C:\Models\DS-00001-of-00007\model.gguf`).at(-1)).toBe(
+      String.raw`C:\Models\DS-00007-of-00007\model.gguf`
+    )
+  })
   it('recognises file-name and directory-name markers, last one wins', () => {
     expect(parseGgufShard('/m/Model-00002-of-00003.gguf')).toEqual({ index: 2, total: 3 })
     expect(parseGgufShard('/m/author/Model-00002-of-00003/model.gguf')).toEqual({ index: 2, total: 3 })

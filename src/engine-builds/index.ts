@@ -19,6 +19,10 @@ export type { Build } from './engines.js'
 
 export {
   atomicDevice,
+  r2AdditionalWeights,
+  r2Layout,
+  r2ModelId,
+  r2Uncensored,
   parseAtomicManifest,
   atomicEngineDescriptor,
   QWEN_DRAFT_FILES,

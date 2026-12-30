@@ -47,12 +47,25 @@ it.each(['atomic-engine', 'strata'] as const)(
   async (provider) => {
     const f = fixture(undefined, undefined, provider)
     try {
-      const options = { proxy: { url: 'http://proxy.test' } }
+      const options = {
+        proxy: { url: 'http://proxy.test' },
+        overrides: { prefer_r2: false, context_length: 9000, download_dspark: true },
+      }
       await f.runtime.load('model', options)
       expect(await f.runtime.recreateSession('model')).toMatchObject({ ok: true })
       expect(f.preparations).toEqual([
         options,
-        provider === 'atomic-engine' ? { overrides: { download_dflash2: false } } : {},
+        provider === 'atomic-engine'
+          ? {
+              overrides: {
+                prefer_r2: false,
+                context_length: 9000,
+                download_dflash2: false,
+                download_dspark: false,
+                r2_offline: true,
+              },
+            }
+          : {},
       ])
     } finally {
       await f.runtime.shutdown()
