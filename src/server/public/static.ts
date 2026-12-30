@@ -11,6 +11,7 @@
 
 import { sendWhole } from './wire.js'
 import type { Exchange } from './exchange.js'
+import { withAgUiRoute } from './agui.js'
 import { withRunRoutes } from './runs-openapi.js'
 import { OPENAPI_JSON, SWAGGER_UI_BUNDLE_JS, SWAGGER_UI_CSS } from './static-assets.generated.js'
 import { isJsonObject, serdeToString } from '../shims/index.js'
@@ -73,6 +74,7 @@ function openapiFor(ex: Exchange): string {
     return OPENAPI_JSON
   }
   withRunRoutes(spec)
+  withAgUiRoute(spec)
   const servers = isJsonObject(spec) ? spec['servers'] : undefined
   if (Array.isArray(servers)) {
     const url = `http://${ex.config.host}:${ex.config.port}${ex.config.prefix}`
