@@ -18,7 +18,10 @@ import { DOWNLOAD_CANCELLED, extractArchive, formatBytes, retryTransientFs } fro
 import type { Downloader } from '../downloads/index.js'
 import { HASH_MISMATCH_MESSAGE, VALIDATION_CANCELLED_MESSAGE } from '../downloads/index.js'
 
-/** Archives plus what they unpack to, generously: the CUDA build of sd.cpp unpacks to ~3×. */
+/**
+ * Archives plus what they unpack to, generously: the CUDA build of sd.cpp unpacks to ~3×. Charged
+ * only for a payload that is extracted; a `singleExecutable` build is renamed into place as is.
+ */
 export const DISK_SPACE_FACTOR = 3
 
 export interface BuildArchive {
@@ -62,12 +65,16 @@ export interface StagedInstall {
 
 /** `replaced` — the target existed (a forced reinstall) and was swapped for the new tree. */
 export async function installStaged(plan: StagedInstall): Promise<{ replaced: boolean }> {
+  // Peak use per payload: an archive is written beside the staging tree and then extracted into
+  // it; a `singleExecutable` build is only renamed from there, so it never exceeds its own size.
   const needed = plan.archives.reduce(
     (sum, archive) =>
       sum +
-      (archive.unpackedBytes === undefined
-        ? archive.size * DISK_SPACE_FACTOR
-        : archive.size + archive.unpackedBytes),
+      (archive.singleExecutable
+        ? archive.size
+        : archive.unpackedBytes === undefined
+          ? archive.size * DISK_SPACE_FACTOR
+          : archive.size + archive.unpackedBytes),
     0
   )
   const free = await plan.availableSpace(plan.dataFolder).catch(() => undefined)
