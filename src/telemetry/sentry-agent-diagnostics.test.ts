@@ -231,3 +231,155 @@ describe('MLX install probe bounded diagnostics', () => {
     expect(error.message).toBe('The downloaded mlx-server does not run on this Mac.')
   })
 })
+
+/**
+ * A native Docker Engine pull (`src/runtime/container/pull.ts`) reports every branch as the same
+ * `IO_ERROR`, which `classifyFailure` leaves at `failure_category`/`failure_reason` `unknown`. The
+ * reporting context is exactly what `src/runtime/environment/service.ts` passes for a failed
+ * `pull-image` effect.
+ */
+describe('native Docker image pull bounded diagnostics', () => {
+  const download = { component: 'environment', operation: 'download', stage: 'execute' } as const
+
+  it('names the daemon error line of a native Docker image pull', () => {
+    // The daemon's own `error` line: registry auth, an unknown manifest, or a full disk on a layer.
+    const error = new AtomicCoreError(
+      'IO_ERROR',
+      'Docker image pull failed.',
+      '/private/fixture/registry.example: denied: requested access to the resource is denied'
+    )
+    const diagnostic = classifyFailure(error, download)
+    const tags = diagnosticTags(error, diagnostic)
+
+    expect(tags).toMatchObject({
+      diagnostic_version: 'core-v1',
+      component: 'environment',
+      operation: 'download',
+      failure_stage: 'execute',
+      failure_category: 'unknown',
+      failure_reason: 'unknown',
+      cause_code: 'IO_ERROR',
+      diagnostic_code: 'DOCKER_PULL_DAEMON_REJECTED',
+    })
+    expect(tags['diagnostic_cause_code']).toBeUndefined()
+    expect(tags['operation_detail']).toBeUndefined()
+    expect(JSON.stringify(tags)).not.toContain('/private')
+    expect(JSON.stringify(tags)).not.toContain('access to the resource')
+    expect(error.code).toBe('IO_ERROR')
+    expect(error.message).toBe('Docker image pull failed.')
+  })
+
+  it('names a native Docker image pull stream failure', () => {
+    // `streamPull` wraps the response stream's `error` without attaching a cause, so the leaf code
+    // is still `IO_ERROR` and no OS code exists for the cause tag.
+    const error = new AtomicCoreError(
+      'IO_ERROR',
+      'Docker image pull stream failed.',
+      '/private/fixture/docker.sock: read ECONNRESET'
+    )
+    const diagnostic = classifyFailure(error, download)
+    const tags = diagnosticTags(error, diagnostic)
+
+    expect(tags).toMatchObject({
+      component: 'environment',
+      operation: 'download',
+      failure_stage: 'execute',
+      failure_category: 'unknown',
+      failure_reason: 'unknown',
+      cause_code: 'IO_ERROR',
+      diagnostic_code: 'DOCKER_PULL_STREAM_FAILED',
+    })
+    expect(tags['diagnostic_cause_code']).toBeUndefined()
+    expect(JSON.stringify(tags)).not.toContain('/private')
+    expect(JSON.stringify(tags)).not.toContain('ECONNRESET')
+
+    // A daemon-side `error` line still wins over an unrelated wrapped message.
+    const daemon = new AtomicCoreError('IO_ERROR', 'Docker image pull failed.', 'no space left on device', {
+      cause: Object.assign(new Error('read EIO'), { code: 'EIO' }),
+    })
+    expect(diagnosticTags(daemon, classifyFailure(daemon, download))).toMatchObject({
+      diagnostic_code: 'DOCKER_PULL_DAEMON_REJECTED',
+      diagnostic_cause_code: 'EIO',
+    })
+  })
+
+  it('names a Docker daemon socket the native pull could not reach', () => {
+    const missing = Object.assign(new Error('connect /private/fixture/docker.sock ENOENT'), {
+      code: 'ENOENT',
+    })
+    const error = new AtomicCoreError(
+      'IO_ERROR',
+      'Could not reach the Docker daemon.',
+      'connect ENOENT /private/fixture/docker.sock',
+      { cause: missing }
+    )
+    const tags = diagnosticTags(error, classifyFailure(error, download))
+
+    expect(tags).toMatchObject({
+      component: 'environment',
+      operation: 'download',
+      failure_stage: 'execute',
+      cause_code: 'ENOENT',
+      diagnostic_code: 'DOCKER_PULL_DAEMON_UNREACHABLE',
+      diagnostic_cause_code: 'ENOENT',
+    })
+
+    // A cyclic cause chain with an unlisted private code never loops, leaks or invents a cause code.
+    const cycleA = Object.assign(new Error('wrapper /private/fixture/cycle-a'), { code: 'PRIVATE_CODE' })
+    const cycleB = new AtomicCoreError('IO_ERROR', 'Could not reach the Docker daemon.', undefined, {
+      cause: cycleA,
+    })
+    cycleA.cause = cycleB
+    const cycleTags = diagnosticTags(cycleA, classifyFailure(cycleA, download))
+    expect(cycleTags).toMatchObject({ diagnostic_code: 'DOCKER_PULL_DAEMON_UNREACHABLE' })
+    expect(cycleTags['diagnostic_cause_code']).toBeUndefined()
+    expect(JSON.stringify(cycleTags)).not.toContain('PRIVATE_CODE')
+    expect(JSON.stringify(cycleTags)).not.toContain('/private')
+  })
+
+  it('names a native pull that finished without the image', () => {
+    const error = new AtomicCoreError(
+      'IO_ERROR',
+      'Docker image pull completed but the image is not present locally.',
+      'atomic/fixture-engine@sha256:' + 'a'.repeat(64)
+    )
+    const tags = diagnosticTags(error, classifyFailure(error, download))
+
+    expect(tags).toMatchObject({
+      component: 'environment',
+      operation: 'download',
+      failure_stage: 'execute',
+      cause_code: 'IO_ERROR',
+      diagnostic_code: 'DOCKER_PULL_IMAGE_NOT_PRESENT',
+    })
+    expect(JSON.stringify(tags)).not.toContain('sha256')
+  })
+
+  it('keeps the native pull refusal and its single report unchanged', () => {
+    const capture = vi.fn()
+    const observe = failureObserver({ capture })
+    const error = new AtomicCoreError('IO_ERROR', 'Docker image pull failed.', 'manifest unknown')
+    observe(error, download)
+
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(capture).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'operation',
+        error,
+        level: 'error',
+        diagnostic: {
+          component: 'environment',
+          operation: 'download',
+          stage: 'execute',
+          category: 'unknown',
+          reason: 'unknown',
+        },
+      })
+    )
+    expect(error.toJSON()).toEqual({
+      code: 'IO_ERROR',
+      message: 'Docker image pull failed.',
+      details: 'manifest unknown',
+    })
+  })
+})
