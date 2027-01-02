@@ -434,6 +434,12 @@ On the loopback control listener, `GET /atomic/v1/loras/import-models?format=ggu
 
 ### Atomic Engine
 
+For `atomic-engine` chat completions, omitting both `max_completion_tokens` and
+`max_tokens` lets the worker generate until it stops or fills the active context.
+Core subtracts the rendered prompt, including image positions, and reserves
+eight additional positions on DeepSeek R2. An explicit positive token limit
+can only reduce the remaining budget. Reasoning and answer tokens share it.
+
 `POST /atomic/v1/models/atomic-engine/check` accepts an optional `model_id`.
 The response includes `supported_host`, compatible quant IDs in `quants`, and matching
 installed `models` with file path, size, context limit and per-quant capabilities.

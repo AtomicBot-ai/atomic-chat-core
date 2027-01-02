@@ -6,7 +6,8 @@ import type { StrataControlStatus } from '../strata/index.js'
 import type { MayaWorker } from './maya-image.js'
 import type { AtomicProcess } from './process.js'
 
-export const defaultCompletionTokens = 2048
+// Size Maya's window before generation. An uncapped reply may use all remaining positions.
+const mayaGrowthReserve = 2048
 
 type Native = Pick<AtomicProcess, 'start' | 'stop' | 'status' | 'generate' | 'contextLength'>
 
@@ -177,7 +178,7 @@ export class DeepSeekAuto {
         )
       if (images > 8) throw invalidRequest('At most eight images per request.', 'messages')
       // Each image replaces one placeholder with at most 1024 positions.
-      const need = Math.min(this.capacity, ids.length + (max ?? defaultCompletionTokens) + images * 1023)
+      const need = Math.min(this.capacity, ids.length + (max ?? mayaGrowthReserve) + images * 1023)
       const reuse = need <= this.window
       const context = reuse ? this.window : Math.min(this.capacity, Math.max(this.window * 2, need))
       const signal = AbortSignal.any([this.close.signal, AbortSignal.timeout(this.timeout)])

@@ -84,6 +84,43 @@ it.each(['Nano', 'Muse'])('%s validates repeat penalties and sampling filters be
   }
 })
 
+it('uses the remaining Qwen4 window in Auto and honors explicit output limits', async () => {
+  const context = 131072
+  const generate = vi.fn<AtomicProcess['generate']>(async () => ({ count: 0, reason: 'stop' }))
+  const endpoint = await exposeAtomicEngine(
+    { generate },
+    new QwenTokenizer(words, merges, types, new Set([257])),
+    'test',
+    context,
+    { chat: true, reasoning: true, vision: false, tools: false, structured_output: false },
+    []
+  )
+  try {
+    for (const [options, limit] of [
+      [{}, undefined],
+      [{ stream: true }, undefined],
+      [{ max_tokens: 512 }, 512],
+      [{ max_completion_tokens: 8192, max_tokens: 512 }, 8192],
+      [{ max_completion_tokens: context }, undefined],
+    ] as const) {
+      generate.mockClear()
+      const response = await fetch('http://127.0.0.1:' + endpoint.port + '/v1/chat/completions', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + endpoint.apiKey },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'hello' }], ...options }),
+      })
+      const text = await response.text()
+      expect(response.status, text).toBe(200)
+      expect(generate).toHaveBeenCalledOnce()
+      const [ids, max] = generate.mock.calls[0]!
+      expect(ids.length).toBeGreaterThan(0)
+      expect(max).toBe(limit ?? context - ids.length)
+    }
+  } finally {
+    await endpoint.close()
+  }
+})
+
 it('serves authenticated model metadata and a context overflow before generating', async () => {
   const endpoint = await exposeAtomicEngine(
     {
@@ -330,7 +367,7 @@ it('reports a partial R2 stream failure exactly once without replaying on Maya',
   }
 })
 
-it('preserves Maya image expansion and sampling on a non-R2 quant', async () => {
+it.each([undefined, 9000])('uses the Maya window after image expansion with max_tokens %s', async (limit) => {
   const { r2: maya, send, close } = await deepSeekGateway(true)
   const cleanup = vi.fn(async () => {})
   const pictures = vi.spyOn(images, 'mayaPictures').mockImplementation(async (_worker, ids) => {
@@ -342,7 +379,7 @@ it('preserves Maya image expansion and sampling on a non-R2 quant', async () => 
       send({
         temperature: 0.4,
         repeat_penalty: 1.3,
-        max_tokens: 9000,
+        max_tokens: limit,
         messages: [
           {
             role: 'user',

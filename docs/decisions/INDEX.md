@@ -11,6 +11,7 @@ add a new one that says which record it supersedes.
 
 ## Records
 
+- **2027-01-02** — [Use the remaining atomic-engine context for uncapped replies](2027-01-02-atomic-engine-auto-output.md)
 - **2026-12-30** — [Run DeepSeek 1214 in the shared CUDA worker](2026-12-30-deepseek-r2.md)
 - **2026-12-29** — [Verify upstream DFlash siblings on model switches](2026-12-29-upstream-dflash-local-files.md)
 - **2026-12-29** — [Select the upstream DFlash2 mode for Muse](2026-12-29-muse-llamacpp-dflash2.md)

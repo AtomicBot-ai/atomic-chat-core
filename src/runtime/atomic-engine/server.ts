@@ -20,7 +20,7 @@ import {
   type Delta,
 } from '../shared/index.js'
 import type { AtomicProcess, AtomicSampling } from './process.js'
-import { defaultCompletionTokens, type DeepSeekAuto } from './deepseek-auto.js'
+import type { DeepSeekAuto } from './deepseek-auto.js'
 import { mayaPrompt, mayaToolCalls, dsml } from './maya-prompt.js'
 import { mayaPictures, type MayaWorker } from './maya-image.js'
 import { nanoPrompt } from './nano-prompt.js'
@@ -180,10 +180,7 @@ export async function exposeAtomicEngine(
           const window = auto?.contextLength ?? context
           const r2 = auto?.runtime === 'ds41-r2'
           const available = window - ids.length - (r2 ? 8 : 0)
-          const max = Math.min(
-            requested ?? (r2 || unlimited ? available : defaultCompletionTokens),
-            available
-          )
+          const max = Math.min(requested ?? available, available)
           if (max <= 0)
             throw new OpenAiRequestError(
               400,
